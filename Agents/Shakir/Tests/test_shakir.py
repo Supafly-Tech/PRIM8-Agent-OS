@@ -119,6 +119,31 @@ class TestShakir(unittest.TestCase):
             ok, errs = self._check(caption)
             self.assertTrue(ok, f"{caption}: {errs}")
 
+    def test_at_sign_does_not_hide_a_link(self):
+        for caption in ("@linktr.ee/niko", "@open.spotify.com/track/abc", "@www.evil.com/x", "New: @niko.fm",
+                        ".@linktr.ee/niko", "_@linktr.ee/niko_", "unitedmasters.com@ midnight"):
+            ok, errs = self._check(caption)
+            self.assertFalse(ok, caption)
+            self.assertIn("contains a link that has not been verified", errs[0])
+
+    def test_links_glued_to_underscores_are_detected(self):
+        for caption in ("_unitedmasters.com_", "__unitedmasters.com__", "unitedmasters.com_new",
+                        "_youtu.be/abc_", "_open.spotify.com/track/abc", "_.linktr.ee/niko"):
+            ok, errs = self._check(caption)
+            self.assertFalse(ok, caption)
+            self.assertIn("contains a link that has not been verified", errs[0])
+        batch = {"streaming_link_verified": True,
+                 "verified_streaming_urls": ["unitedmasters.com", "my_page.example.com/x"]}
+        for caption in ("_unitedmasters.com_", "my_page.example.com/x"):
+            ok, errs = self._check(caption, batch)
+            self.assertTrue(ok, f"{caption}: {errs}")
+
+    def test_emails_with_underscores_and_tags_are_not_links(self):
+        for caption in ("niko_@unitedmasters.com", "team_@www.example.com", "niko_music.com@example.org",
+                        "niko.com_@example.org", "niko.com+news@example.org", "_niko@unitedmasters.com_"):
+            ok, errs = self._check(caption)
+            self.assertTrue(ok, f"{caption}: {errs}")
+
     def test_live_claims_are_caught_across_any_whitespace(self):
         for caption in ("OUT\nNOW", "out  now", "out\tnow", "Out\u00a0now", "New song\nAVAILABLE\r\nTODAY",
                         "pre-save\nnow", "Streaming now", "streaming\nnow"):

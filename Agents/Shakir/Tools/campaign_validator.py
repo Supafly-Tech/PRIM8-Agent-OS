@@ -7,11 +7,13 @@ from pathlib import Path
 
 REQUIRED_PLATFORMS = {"TikTok", "Instagram Reels", "YouTube Shorts"}
 # Links: http(s):// or www., any domain followed by /path, or a bare com/net/org/fm domain.
-# The lookarounds keep both halves of an email address from counting.
+# Underscores around a link do not hide it. An "@" hides a link only when it is part of an
+# email address: a name before it (not just "@handle"), or a domain after it.
 LINK_RE = re.compile(r"""(?ix)
-    (?: https?:// | (?<!@)www\. ) [^\s<>"']*
-  | (?<![\w@-]) (?<!\w\.) (?:[\w-]+\.)+
-    (?: (?:com|net|org|fm) (?![\w@-]|\.\w) (?:[/?#:][^\s<>"']*)?
+    (?: https?:// | (?<![^\W_]@) (?<![^\W_][_+-]@) www\. ) [^\s<>"']*
+  | (?<![^\W_]|-) (?<![^\W_]\.) (?<![^\W_]@) (?<![^\W_][_+-]@)
+    (?: (?:[^\W_]|-) [\w-]* \. )+
+    (?: (?:com|net|org|fm) (?![^\W_]|-|\.[^\W_]|[\w.+-]*@[^\W_]) (?:[/?#:][^\s<>"']*)?
       | [^\W\d_]{2,} / [^\s<>"']* )
 """)
 LIVE_CLAIM_RE = re.compile(r"(?i)\b(out\s+now|out\s+today|stream\s+now|streaming\s+now|available\s+now|available\s+today|available\s+everywhere|drops\s+today|pre-?save\s+now)\b")
