@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Independent unit & regression tests for Shakir."""
+import json
 import sys
 import unittest
 from pathlib import Path
@@ -150,6 +151,43 @@ class TestShakir(unittest.TestCase):
             ok, errs = self._check(caption)
             self.assertFalse(ok, repr(caption))
             self.assertIn("unverified live/pre-save claim", errs[0])
+
+    def test_every_string_field_is_checked_at_any_depth(self):
+        for field in ("hook", "cta", "title", "link", "hashtags", "on_screen_text", "anything_else"):
+            for wrap in (lambda t: t, lambda t: ["#niko", t], lambda t: {"scenes": [{"text": t}]}):
+                ok, errs = self._check(**{field: wrap("OUT NOW")})
+                self.assertFalse(ok, field)
+                self.assertIn("unverified live/pre-save claim", errs[0])
+                ok, errs = self._check(**{field: wrap("linktr.ee/niko")})
+                self.assertFalse(ok, field)
+                self.assertIn("contains a link that has not been verified", errs[0])
+        approved = "https://example.com/release"
+        ok, errs = self._check(batch={"streaming_link_verified": True, "verified_streaming_urls": [approved]},
+                               link=approved, cta=None, duration_sec=15)
+        self.assertTrue(ok, errs)
+
+    def test_more_live_claim_wordings_are_caught(self):
+        for caption in ("pre save now", "PRE\nSAVE NOW", "Pre  Save\tnow", "out right now", "Now streaming",
+                        "now\nstreaming", "Out everywhere"):
+            ok, errs = self._check(caption)
+            self.assertFalse(ok, repr(caption))
+            self.assertIn("unverified live/pre-save claim", errs[0])
+
+    def test_invisible_format_characters_do_not_hide_claims_or_links(self):
+        for caption in ("O\u200bUT NOW", "out\u200b now", "stream n\u00adow", "pre\u2060save now",
+                        "available now\u200bhere"):
+            ok, errs = self._check(caption)
+            self.assertFalse(ok, repr(caption))
+            self.assertIn("unverified live/pre-save claim", errs[0])
+        for caption in ("linktr\u200b.ee/niko", "unitedmasters.c\u200dom", "unitedmasters.com\u200bnew"):
+            ok, errs = self._check(caption)
+            self.assertFalse(ok, repr(caption))
+            self.assertIn("contains a link that has not been verified", errs[0])
+
+    def test_campaign_batch_template_passes(self):
+        template = Path(__file__).resolve().parents[1] / "Templates/campaign_batch_template.json"
+        ok, errs = campaign_validator.validate_batch(json.loads(template.read_text(encoding="utf-8")))
+        self.assertTrue(ok, errs)
 
     def test_release_status_verified_must_be_boolean_true(self):
         for value in ("false", "true", 1, None):

@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Cross-agent integration & runtime portability test suite (run AFTER individual agent acceptance)."""
+import importlib.util
 import json
 import math
 import struct
@@ -17,7 +18,6 @@ sys.path.insert(0, str(ROOT / "Agents/Dre/Tools"))
 sys.path.insert(0, str(ROOT / "Agents/Shakir/Tools"))
 
 import validate_handoff as vh
-import onboarding_check as cos_onboard  # COS first
 import audio_meta_audit
 import daily_report_builder
 import catalog_manager as cm
@@ -25,6 +25,11 @@ import audio_qc
 import lyrics_md_generator as lmg
 import master_export_gate as meg
 import campaign_validator
+
+# Shakir also has an onboarding_check.py, so load the COS one by path.
+_spec = importlib.util.spec_from_file_location("cos_onboarding_check", ROOT / "Agents/COS/Tools/onboarding_check.py")
+cos_onboard = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(cos_onboard)
 
 def make_wav(path: Path, amp: int = 8000, sr: int = 44100, sec: float = 0.5):
     with wave.open(str(path), "wb") as w:
@@ -240,6 +245,65 @@ class TestIntegrationAndPortability(unittest.TestCase):
     def test_handoff_receipt_template_passes(self):
         ok, errs = vh.validate_handoff(self._template_receipt(), seen_task_ids=set())
         self.assertTrue(ok, errs)
+
+    def test_validator_and_cos_reject_the_same_secret_key_names(self):
+        names = {
+            "password", "apikey", "accesstoken", "refreshtoken", "secret", "secretkey", "clientsecret",
+            "token", "authtoken", "recoverycode", "recoverycodes", "cookie", "cookies",
+        }
+        self.assertEqual(vh.SECRET_KEYS, names)
+        self.assertEqual(cos_onboard.FORBIDDEN_KEYS, names)
+        value = "hunter2abcdef"
+        for key in ("apiKey", "access-token", "client_secret", "Refresh Token", "auth_token", "recovery_codes", "Cookies"):
+            with self.subTest(key=key):
+                receipt = self._template_receipt()
+                receipt["checks_performed"] = [{key: value}]
+                ok, errs = vh.validate_handoff(receipt)
+                self.assertFalse(ok)
+                self.assertTrue(any("secret" in e.lower() for e in errs), errs)
+                self.assertNotIn(value, " ".join(errs))
+                report = cos_onboard.check_accounts({"connections": {"TikTok": {key: value}}})
+                self.assertEqual(report["secrets_detected"][0]["forbidden_keys"], [key])
+                self.assertNotIn(value, json.dumps(report))
+
+    def test_secret_key_holding_number_list_or_object_is_rejected(self):
+        for value in (123456, 0, 1.5, ["aaa-bbb"], {"a": "aaa-bbb"}):
+            with self.subTest(value=value):
+                receipt = self._template_receipt()
+                receipt["checks_performed"] = [{"recovery_codes": value}]
+                ok, errs = vh.validate_handoff(receipt)
+                self.assertFalse(ok)
+                self.assertTrue(any("secret" in e.lower() for e in errs), errs)
+                self.assertNotIn("aaa-bbb", " ".join(errs))
+                self.assertNotIn("123456", " ".join(errs))
+        for value in ("", None, True, False, [], {}):
+            with self.subTest(non_secret=value):
+                receipt = self._template_receipt()
+                receipt["checks_performed"] = [{"recovery_code": value}]
+                ok, errs = vh.validate_handoff(receipt)
+                self.assertTrue(ok, errs)
+
+    def test_error_messages_never_echo_received_values(self):
+        value = "hunter2abcdef"
+        paths = (
+            ("task_id",), ("song_id",), ("sender",), ("receiver",), ("status",),
+            ("approval", "status"), ("approval", "required"), ("acknowledgment", "state"),
+        )
+        for path in paths:
+            with self.subTest(path=path):
+                receipt = self._template_receipt()
+                target = receipt
+                for part in path[:-1]:
+                    target = target[part]
+                target[path[-1]] = value
+                _, errs = vh.validate_handoff(receipt, seen_task_ids={value})
+                self.assertNotIn(value, " ".join(errs))
+        for field, allowed in (("sender", "Simone"), ("receiver", "Simone"), ("status", "READY FOR REVIEW")):
+            with self.subTest(allowed_values_named=field):
+                receipt = self._template_receipt()
+                receipt[field] = value
+                _, errs = vh.validate_handoff(receipt)
+                self.assertTrue(any(field in e and allowed in e for e in errs), errs)
 
     def test_runtime_portability_files_and_shared_structure(self):
         required_runtimes = [

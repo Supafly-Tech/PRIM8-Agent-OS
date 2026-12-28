@@ -201,6 +201,23 @@ class TestCOS(unittest.TestCase):
         tiktok = [a for a in report["accounts"] if a["platform"] == "TikTok"][0]
         self.assertEqual(tiktok["status"], "NOT_CONNECTED")
 
+    def test_onboarding_finds_secret_keys_however_they_are_written(self):
+        keys = ["apiKey", "access-token", "client_secret", "Secret Key", "authToken", "recovery_codes", "cookies"]
+        state = {"connections": {"TikTok": {key: "s3cret-value" for key in keys}}}
+        report = onboarding_check.check_accounts(state)
+        self.assertEqual(report["secrets_detected"][0]["forbidden_keys"], keys)
+        self.assertNotIn("s3cret-value", json.dumps(report))
+
+    def test_onboarding_never_echoes_differently_written_secret_in_reported_fields(self):
+        state = {"connections": {"YouTube": {
+            "status": [{"apiKey": "s3cret-status"}],
+            "artist_account_confirmed": {"client-secret": "s3cret-artist"},
+            "missing_permissions": [{"Access Token": "s3cret-perm"}],
+        }}}
+        report = onboarding_check.check_accounts(state)
+        self.assertEqual(len(report["secrets_detected"][0]["forbidden_keys"]), 3)
+        self.assertNotIn("s3cret", json.dumps(report))
+
     def test_daily_report_does_not_claim_unchecked_actions(self):
         report = daily_report_builder.build_report({})
         self.assertIn("- External posts/spends/deletions: **NOT CHECKED** by this report.\n", report)

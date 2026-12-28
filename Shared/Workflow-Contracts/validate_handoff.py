@@ -19,9 +19,10 @@ REQUIRED_FIELDS = [
 ID_FIELDS = ["task_id", "song_id"]
 LIST_FIELDS = ["source_refs", "output_refs", "checks_performed", "missing_inputs", "blockers"]
 STRING_FIELDS = ["timestamp", "timezone", "next_step", "deliverable"]
+# Compared after key_name(). Must match FORBIDDEN_KEYS in Agents/COS/Tools/onboarding_check.py.
 SECRET_KEYS = {
-    "password", "api_key", "access_token", "refresh_token", "secret",
-    "secret_key", "client_secret", "token", "recovery_code", "cookie",
+    "password", "apikey", "accesstoken", "refreshtoken", "secret", "secretkey", "clientsecret",
+    "token", "authtoken", "recoverycode", "recoverycodes", "cookie", "cookies",
 }
 
 SECRET_PATTERNS = [
@@ -30,12 +31,15 @@ SECRET_PATTERNS = [
     re.compile(r"(?i)(password|api_key|access_token|secret_key)\s*[:=]\s*['\"]?[A-Za-z0-9_\-]{8,}"),
 ]
 
+def key_name(key) -> str:
+    return re.sub(r"[_\- ]", "", str(key).lower())
+
 def scan_for_secret_fields(obj) -> List[str]:
-    """Flag non-empty strings stored under a secret key name. Never include the value."""
+    """Flag any value but null, a boolean or an empty one under a secret key name. Never include the value."""
     hits = []
     if isinstance(obj, dict):
         for key, value in obj.items():
-            if str(key).lower() in SECRET_KEYS and isinstance(value, str) and value:
+            if key_name(key) in SECRET_KEYS and value not in (None, "", [], {}) and not isinstance(value, bool):
                 hits.append(f"Potential secret detected in JSON field: {str(key).lower()}")
             hits.extend(scan_for_secret_fields(value))
     elif isinstance(obj, list):
@@ -78,14 +82,12 @@ def validate_handoff(receipt: Dict, seen_task_ids: Set[str] | None = None) -> Tu
 
     task_id = receipt["task_id"]
     if seen_task_ids is not None and isinstance(task_id, str) and task_id in seen_task_ids:
-        errors.append(f"Duplicate task_id rejected (idempotency): {task_id}")
+        errors.append("Duplicate task_id rejected (idempotency): task_id was already used")
 
-    # A list or object here may hold a secret, so only string values are echoed.
+    # A received value may be a secret, so errors name the field and allowed values only.
     for field, allowed in (("sender", VALID_AGENTS), ("receiver", VALID_AGENTS), ("status", VALID_STATUSES)):
-        value = receipt[field]
-        if not is_one_of(value, allowed):
-            shown = value if isinstance(value, str) else "not a string"
-            errors.append(f"Invalid {field}: {shown}")
+        if not is_one_of(receipt[field], allowed):
+            errors.append(f"Invalid {field}: must be one of {', '.join(sorted(allowed))}")
 
     approval = receipt["approval"]
     if isinstance(approval, dict) and not isinstance(approval.get("required"), bool):
