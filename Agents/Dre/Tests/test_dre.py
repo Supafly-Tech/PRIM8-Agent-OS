@@ -6,9 +6,13 @@ import sys
 import tempfile
 import unittest
 import wave
+from datetime import datetime
 from pathlib import Path
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "Tools"))
+sys.path.append(str(Path(__file__).resolve().parents[2] / "COS" / "Tools"))
+import audio_meta_audit
 import audio_qc
 import lyrics_md_generator as lmg
 import master_export_gate as meg
@@ -55,6 +59,65 @@ class TestDre(unittest.TestCase):
             )
             self.assertEqual(len(list(d.glob("*Lyrics*.md"))), 1)
             self.assertIn("v02", Path(r2["file"]).read_text(encoding="utf-8"))
+
+    def test_lyrics_rewrite_backs_up_exact_bytes(self):
+        with tempfile.TemporaryDirectory() as td:
+            d = Path(td)
+            # CRLF and a non-UTF-8 byte: a text round trip would not preserve these
+            original = b"my own words\r\ncaf\xe9, no newline at end"
+            (d / "Lyrics.md").write_bytes(original)
+            res = lmg.generate_lyrics_md(
+                d, "CAT-099", "Test Track", d / "src.wav", "v01",
+                [{"timestamp": "00:01.20", "text": "Line one"}],
+            )
+            self.assertIsInstance(res["backup"], str)
+            backup = Path(res["backup"])
+            self.assertEqual(backup.parent, d)
+            self.assertRegex(backup.name, r"\ALyrics\.md\.\d{8}-\d{6}-\d{6}\.bak\Z")
+            self.assertEqual(backup.read_bytes(), original)
+            self.assertFalse(res["duplicate_created"])
+            self.assertIn("Line one", (d / "Lyrics.md").read_text(encoding="utf-8"))
+
+    def test_lyrics_first_write_no_backup_and_each_rewrite_keeps_its_own(self):
+        with tempfile.TemporaryDirectory() as td:
+            d = Path(td)
+            def write(version):
+                return lmg.generate_lyrics_md(
+                    d, "CAT-099", "Test Track", d / "src.wav", version,
+                    [{"timestamp": "00:01.20", "text": "Line one"}],
+                )
+            r1 = write("v01")
+            self.assertIsNone(r1["backup"])
+            self.assertEqual(list(d.glob("*.bak")), [])
+            v01 = (d / "Lyrics.md").read_bytes()
+            r2 = write("v02")
+            v02 = (d / "Lyrics.md").read_bytes()
+            r3 = write("v03")
+            self.assertEqual(len(list(d.glob("*.bak"))), 2)
+            self.assertEqual(Path(r2["backup"]).read_bytes(), v01)
+            self.assertEqual(Path(r3["backup"]).read_bytes(), v02)
+
+            # Backups must not count as a second lyrics file for COS
+            for target in (d, d / "Lyrics.md"):
+                cos = audio_meta_audit.verify_single_lyrics(target, "CAT-099")
+                self.assertEqual(cos["status"], "VERIFIED")
+                self.assertEqual(cos["count"], 1)
+
+    def test_lyrics_kept_when_backup_cannot_be_written(self):
+        with tempfile.TemporaryDirectory() as td:
+            d = Path(td)
+            (d / "Lyrics.md").write_bytes(b"hand-written lyrics")
+            taken = d / "Lyrics.md.20261228-120000-123456.bak"
+            taken.write_bytes(b"earlier backup")
+            # Freeze the clock so the new backup name collides with the existing one
+            with mock.patch.object(lmg, "datetime", **{"now.return_value": datetime(2026, 12, 28, 12, 0, 0, 123456)}):
+                with self.assertRaises(FileExistsError):
+                    lmg.generate_lyrics_md(
+                        d, "CAT-099", "Test Track", d / "src.wav", "v02",
+                        [{"timestamp": "00:01.20", "text": "Line one"}],
+                    )
+            self.assertEqual(taken.read_bytes(), b"earlier backup")
+            self.assertEqual((d / "Lyrics.md").read_bytes(), b"hand-written lyrics")
 
     def test_master_export_gate_blocks_unapproved_and_version_rotation(self):
         with tempfile.TemporaryDirectory() as td:
