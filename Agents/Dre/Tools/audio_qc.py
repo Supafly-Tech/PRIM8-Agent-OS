@@ -17,22 +17,53 @@ def sha256_file(path: Path) -> str:
             h.update(chunk)
     return h.hexdigest()
 
+def read_wav_properties(wav_path: Path) -> dict | None:
+    """WAV header details. Python's wave module reads only integer PCM, so ffprobe covers float WAVs."""
+    try:
+        with wave.open(str(wav_path), "rb") as w:
+            return {
+                "channels": w.getnchannels(),
+                "sample_rate_hz": w.getframerate(),
+                "bit_depth": w.getsampwidth() * 8,
+                "duration_sec": round(w.getnframes() / float(w.getframerate()), 3),
+            }
+    except (wave.Error, EOFError):
+        pass
+    if not shutil.which("ffprobe"):
+        return None
+    proc = subprocess.run(
+        ["ffprobe", "-v", "error", "-select_streams", "a:0", "-show_entries",
+         "format=format_name:stream=codec_name,channels,sample_rate,bits_per_sample,duration",
+         "-of", "json", str(wav_path)],
+        capture_output=True, text=True
+    )
+    try:
+        data = json.loads(proc.stdout)
+        stream = data["streams"][0]
+        # A different kind of audio renamed to .wav must still be refused
+        if data["format"]["format_name"] != "wav" or not stream["codec_name"].startswith("pcm_"):
+            return None
+        return {
+            "channels": int(stream["channels"]),
+            "sample_rate_hz": int(stream["sample_rate"]),
+            "bit_depth": int(stream["bits_per_sample"]),
+            "duration_sec": round(float(stream["duration"]), 3),
+        }
+    except (ValueError, KeyError, IndexError):
+        return None
+
 def analyze_wav(wav_path: Path, listening_available: bool = False) -> dict:
     if not wav_path.exists():
         return {"pass": False, "error": f"File not found: {wav_path}"}
-    with wave.open(str(wav_path), "rb") as w:
-        channels = w.getnchannels()
-        sr = w.getframerate()
-        bit_depth = w.getsampwidth() * 8
-        duration = round(w.getnframes() / float(sr), 3)
+    properties = read_wav_properties(wav_path)
+    if properties is None:
+        return {"file": str(wav_path.name), "measured": False, "technical_pass": False,
+                "official_export_allowed": False, "reason": "not a readable WAV file"}
 
     report = {
         "file": str(wav_path.name),
         "sha256": sha256_file(wav_path),
-        "channels": channels,
-        "sample_rate_hz": sr,
-        "bit_depth": bit_depth,
-        "duration_sec": duration,
+        **properties,
         "listening_review": "PENDING_OWNER_G2" if listening_available else "NOT_HEARD",
     }
 

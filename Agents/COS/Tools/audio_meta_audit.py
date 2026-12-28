@@ -41,6 +41,10 @@ def measure_ebur128(wav_path: Path) -> dict:
     }
 
 def verify_single_lyrics(lyrics_dir_or_file: Path, expected_song_id: str | None = None) -> dict:
+    if lyrics_dir_or_file.is_file():
+        siblings = [p for p in lyrics_dir_or_file.parent.glob("*.md") if "lyrics" in p.name.lower()]
+        if len(siblings) > 1:
+            return {"status": "DUPLICATE_ERROR", "count": len(siblings), "files": sorted(p.name for p in siblings)}
     if lyrics_dir_or_file.is_dir():
         matches = sorted(lyrics_dir_or_file.glob("*Lyrics*.md")) + sorted(lyrics_dir_or_file.glob("*lyrics*.md"))
         unique = list({p.resolve(): p for p in matches}.values())

@@ -68,5 +68,22 @@ class TestSimone(unittest.TestCase):
             self.assertTrue(Path(res_ok["master_dest"]).exists())
             self.assertTrue(Path(res_ok["lyrics_dest"]).exists())
 
+    def test_filing_never_replaces_different_lyrics(self):
+        with tempfile.TemporaryDirectory() as td:
+            d = Path(td)
+            src = d / "demo.wav"
+            src.write_bytes(b"SOURCE")
+            ledger = {"next_cat_num": 1, "songs": {}, "seen_task_ids": [], "filed_assets": []}
+            cm.intake_song(ledger, "T-1", "Track", src, d / "Catalog")
+            master = d / "M_v01.wav"
+            master.write_bytes(b"MASTER")
+            lyr = d / "Lyrics.md"
+            approval = {"status": "APPROVED", "approved_by": "Jacob", "approved_sha256": cm.sha256_file(master), "approved_version": "v01"}
+            lyr.write_text("song_id: CAT-001\nfirst\n", encoding="utf-8")
+            first = cm.file_approved_outputs(ledger, "CAT-001", master, lyr, approval)
+            lyr.write_text("song_id: CAT-001\nchanged\n", encoding="utf-8")
+            self.assertEqual(cm.file_approved_outputs(ledger, "CAT-001", master, lyr, approval)["status"], "BLOCKED")
+            self.assertIn("first", Path(first["lyrics_dest"]).read_text(encoding="utf-8"))
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

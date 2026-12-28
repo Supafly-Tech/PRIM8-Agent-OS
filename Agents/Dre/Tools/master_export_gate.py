@@ -2,8 +2,14 @@
 """Enforce Jacob's exact-version listening approval (Gate G2) before official WAV export."""
 import hashlib
 import json
+import os
 import shutil
+import tempfile
+import sys
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import audio_qc
 
 def sha256_file(path: Path) -> str:
     h = hashlib.sha256()
@@ -24,7 +30,21 @@ def export_official_master(candidate_wav: Path, export_dir: Path, version: str, 
 
     export_dir.mkdir(parents=True, exist_ok=True)
     dest = export_dir / f"{candidate_wav.stem}_OFFICIAL_{version}.wav"
-    shutil.copy2(candidate_wav, dest)
+    with tempfile.TemporaryDirectory(dir=export_dir) as staging_dir:
+        staged = Path(staging_dir) / "candidate.wav"
+        shutil.copy2(candidate_wav, staged)
+        if sha256_file(staged) != candidate_sha:
+            return {"exported": False, "status": "INVALIDATED", "error": "Candidate changed during export"}
+        if not audio_qc.analyze_wav(staged).get("technical_pass"):
+            return {"exported": False, "status": "BLOCKED", "error": "Technical QC failed or unmeasured"}
+        try:
+            # Publish the complete, checked file only if the name is still free.
+            os.link(staged, dest)
+        except FileExistsError:
+            if dest.is_symlink() or not dest.is_file() or sha256_file(dest) != candidate_sha:
+                return {"exported": False, "status": "BLOCKED", "error": "Conflicting official master already exists"}
+        except OSError as exc:
+            return {"exported": False, "status": "FAILED", "error": f"Cannot publish official master: {exc}"}
     return {
         "exported": True,
         "status": "APPROVED",

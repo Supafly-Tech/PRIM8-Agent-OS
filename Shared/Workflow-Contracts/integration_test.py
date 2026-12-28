@@ -151,6 +151,13 @@ class TestIntegrationAndPortability(unittest.TestCase):
         self.assertFalse(ok_sec)
         self.assertTrue(any("secret" in e.lower() for e in errs_sec))
 
+    def test_approval_without_fingerprint_is_rejected(self):
+        receipt = json.loads((ROOT / "Shared/Workflow-Contracts/handoff_receipt_template.json").read_text(encoding="utf-8"))
+        receipt["approval"] = {"required": True, "status": "APPROVED", "approved_by": "Jacob"}
+        ok, errs = vh.validate_handoff(receipt, seen_task_ids=set())
+        self.assertFalse(ok)
+        self.assertTrue(any("approved_sha256" in e for e in errs), errs)
+
     def test_runtime_portability_files_and_shared_structure(self):
         required_runtimes = [
             "Shared/Runtimes/CLAUDE.md",
@@ -169,6 +176,20 @@ class TestIntegrationAndPortability(unittest.TestCase):
             self.assertTrue((base / "AGENTS.md").exists())
             for sub in ["Knowledge", "Skills", "Workflows", "Tools", "Memory", "Templates", "Tests"]:
                 self.assertTrue((base / sub).is_dir(), f"Missing {agent}/{sub}")
+
+    def test_approved_hash_requires_matching_named_output(self):
+        template = ROOT / "Shared/Workflow-Contracts/handoff_receipt_template.json"
+        receipt = json.loads(template.read_text(encoding="utf-8"))
+        digest = "a" * 64
+        receipt["approval"] = {"status": "APPROVED", "approved_by": "Jacob", "approved_sha256": digest}
+        for refs in ([], [{"sha256": digest}], [{"path": "master.wav", "sha256": "b" * 64}]):
+            receipt["output_refs"] = refs
+            self.assertFalse(vh.validate_handoff(receipt)[0], refs)
+        receipt["output_refs"] = [{"path": "master.wav", "sha256": digest}]
+        self.assertTrue(vh.validate_handoff(receipt)[0])
+        receipt["approval"]["approved_sha256"] = receipt["output_refs"][0]["sha256"] = "placeholder"
+        self.assertFalse(vh.validate_handoff(receipt)[0])
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

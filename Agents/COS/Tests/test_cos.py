@@ -81,5 +81,12 @@ class TestCOS(unittest.TestCase):
         self.assertIn("Awaiting G2", report)
         self.assertIn("Visibility Gaps", report)
 
+    def test_duplicate_lyrics_caught_when_given_one_file(self):
+        with tempfile.TemporaryDirectory() as td:
+            d = Path(td)
+            (d / "Lyrics.md").write_text("CAT-099", encoding="utf-8")
+            (d / "Lyrics_copy.md").write_text("copy", encoding="utf-8")
+            self.assertEqual(audio_meta_audit.verify_single_lyrics(d / "Lyrics.md", "CAT-099")["status"], "DUPLICATE_ERROR")
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

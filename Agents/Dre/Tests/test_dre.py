@@ -78,5 +78,62 @@ class TestDre(unittest.TestCase):
             self.assertFalse(inv["exported"])
             self.assertEqual(inv["status"], "INVALIDATED")
 
+    def test_export_blocks_failed_qc_and_overwrite(self):
+        with tempfile.TemporaryDirectory() as td:
+            d = Path(td)
+            def approve(p):
+                return {"status": "APPROVED", "approved_by": "Jacob", "approved_version": "v01", "approved_sha256": meg.sha256_file(p)}
+            loud = d / "loud.wav"
+            make_wav(loud, amp=32767)
+            self.assertEqual(meg.export_official_master(loud, d / "out", "v01", approve(loud))["status"], "BLOCKED")
+            song = d / "song.wav"
+            make_wav(song, amp=8000)
+            self.assertTrue(meg.export_official_master(song, d / "out", "v01", approve(song))["exported"])
+            make_wav(song, amp=6000)
+            self.assertEqual(meg.export_official_master(song, d / "out", "v01", approve(song))["status"], "BLOCKED")
+
+    def test_concurrent_exports_preserve_one_approved_master(self):
+        from concurrent.futures import ThreadPoolExecutor
+        from threading import Barrier
+
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            ready = Barrier(2)
+            def export(amplitude):
+                folder = root / str(amplitude)
+                folder.mkdir()
+                candidate = folder / "song.wav"
+                make_wav(candidate, amp=amplitude)
+                approval = {"status": "APPROVED", "approved_by": "Jacob", "approved_version": "v01",
+                            "approved_sha256": meg.sha256_file(candidate)}
+                ready.wait(timeout=10)
+                return meg.export_official_master(candidate, root / "out", "v01", approval)
+
+            with ThreadPoolExecutor(max_workers=2) as pool:
+                results = list(pool.map(export, (8000, 8500)))
+            self.assertCountEqual([r["status"] for r in results], ["APPROVED", "BLOCKED"])
+            winner = next(r for r in results if r["exported"])
+            self.assertEqual(meg.sha256_file(Path(winner["dest"])), winner["sha256"])
+
+    def test_float_wav_exports_and_unreadable_file_is_blocked(self):
+        with tempfile.TemporaryDirectory() as td:
+            d = Path(td)
+            def approve(p):
+                return {"status": "APPROVED", "approved_by": "Jacob", "approved_version": "v01", "approved_sha256": meg.sha256_file(p)}
+            def float_wav(p, amp):
+                data = b"".join(struct.pack("<ff", v, v) for v in (amp * math.sin(2 * math.pi * 440 * i / 44100) for i in range(44100)))
+                fmt = struct.pack("<HHIIHH", 3, 2, 44100, 44100 * 8, 8, 32)
+                p.write_bytes(b"RIFF" + struct.pack("<I", 36 + len(data)) + b"WAVEfmt " + struct.pack("<I", 16) + fmt + b"data" + struct.pack("<I", len(data)) + data)
+            good = d / "float.wav"
+            float_wav(good, 0.25)
+            self.assertEqual(audio_qc.analyze_wav(good)["bit_depth"], 32)
+            self.assertTrue(meg.export_official_master(good, d / "out", "v01", approve(good))["exported"])
+            loud = d / "float_loud.wav"
+            float_wav(loud, 1.0)
+            self.assertEqual(meg.export_official_master(loud, d / "out", "v01", approve(loud))["status"], "BLOCKED")
+            broken = d / "broken.wav"
+            broken.write_bytes(b"not audio")
+            self.assertEqual(meg.export_official_master(broken, d / "out", "v01", approve(broken))["status"], "BLOCKED")
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
