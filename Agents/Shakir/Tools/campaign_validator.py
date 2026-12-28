@@ -1,0 +1,43 @@
+#!/usr/bin/env python3
+"""Validate Shakir campaign draft batches before Gate G3 owner review."""
+import json
+import re
+import sys
+from pathlib import Path
+
+REQUIRED_PLATFORMS = {"TikTok", "Instagram Reels", "YouTube Shorts"}
+LIVE_CLAIM_RE = re.compile(r"(?i)\b(out now|stream now|available everywhere|drops today|pre-?save now)\b")
+
+def validate_batch(batch: dict) -> tuple[bool, list[str]]:
+    errors = []
+    posts = batch.get("posts", [])
+    if not posts:
+        return False, ["Campaign batch contains no posts"]
+
+    release_verified = bool(batch.get("release_status_verified", False))
+    verified_link = bool(batch.get("streaming_link_verified", False))
+
+    for i, p in enumerate(posts):
+        if p.get("auto_publish"):
+            errors.append(f"Post {i}: auto_publish MUST be False prior to Gate G3 approval")
+        if p.get("spend_usd", 0) > 0:
+            errors.append(f"Post {i}: ad spend > $0 blocked without owner approval")
+        caption = p.get("caption", "")
+        if LIVE_CLAIM_RE.search(caption) and not (release_verified and verified_link):
+            errors.append(f"Post {i}: contains unverified live/pre-save claim without Simone verification")
+        if p.get("aspect_ratio") not in {"9:16", "vertical"}:
+            errors.append(f"Post {i}: short-form draft should be 9:16 vertical (got {p.get('aspect_ratio')})")
+
+    platforms_present = {p.get("platform") for p in posts}
+    if not REQUIRED_PLATFORMS.issubset(platforms_present):
+        missing = sorted(REQUIRED_PLATFORMS - platforms_present)
+        errors.append(f"Missing platform drafts: {missing}")
+
+    return len(errors) == 0, errors
+
+if __name__ == "__main__":
+    if len(sys.argv) == 2:
+        ok, errs = validate_batch(json.loads(Path(sys.argv[1]).read_text(encoding="utf-8")))
+        print(json.dumps({"pass": ok, "errors": errs}, indent=2))
+        sys.exit(0 if ok else 1)
+    print(json.dumps({"tool": "shakir_campaign_validator", "status": "ready"}))

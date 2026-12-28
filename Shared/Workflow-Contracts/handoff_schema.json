@@ -1,0 +1,170 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "PRIM8 Common Handoff Contract",
+  "type": "object",
+  "required": [
+    "task_id",
+    "song_id",
+    "sender",
+    "receiver",
+    "status",
+    "timestamp",
+    "timezone",
+    "source_refs",
+    "output_refs",
+    "checks_performed",
+    "next_step",
+    "deliverable",
+    "missing_inputs",
+    "blockers",
+    "approval",
+    "acknowledgment"
+  ],
+  "properties": {
+    "task_id": {
+      "type": "string",
+      "minLength": 3
+    },
+    "song_id": {
+      "type": "string",
+      "minLength": 3
+    },
+    "sender": {
+      "enum": [
+        "COS",
+        "Simone",
+        "Dre",
+        "Shakir",
+        "Jacob"
+      ]
+    },
+    "receiver": {
+      "enum": [
+        "COS",
+        "Simone",
+        "Dre",
+        "Shakir",
+        "Jacob"
+      ]
+    },
+    "status": {
+      "enum": [
+        "QUEUED",
+        "IN PROGRESS",
+        "READY FOR REVIEW",
+        "APPROVED",
+        "COMPLETE",
+        "BLOCKED",
+        "FAILED"
+      ]
+    },
+    "timestamp": {
+      "type": "string"
+    },
+    "timezone": {
+      "type": "string"
+    },
+    "source_refs": {
+      "type": "array"
+    },
+    "output_refs": {
+      "type": "array"
+    },
+    "checks_performed": {
+      "type": "array"
+    },
+    "next_step": {
+      "type": "string"
+    },
+    "deliverable": {
+      "type": "string"
+    },
+    "missing_inputs": {
+      "type": "array"
+    },
+    "blockers": {
+      "type": "array"
+    },
+    "approval": {
+      "type": "object",
+      "required": [
+        "required",
+        "status"
+      ],
+      "properties": {
+        "required": {
+          "type": "boolean"
+        },
+        "gate": {
+          "type": "string"
+        },
+        "status": {
+          "enum": [
+            "NOT_REQUIRED",
+            "PENDING",
+            "APPROVED",
+            "REJECTED",
+            "INVALIDATED"
+          ]
+        },
+        "approved_by": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "approved_version": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "approved_sha256": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "approved_scope": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      }
+    },
+    "acknowledgment": {
+      "type": "object",
+      "required": [
+        "state"
+      ],
+      "properties": {
+        "state": {
+          "enum": [
+            "PENDING",
+            "ACCEPTED",
+            "REJECTED"
+          ]
+        },
+        "by": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "reason": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "timestamp": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      }
+    }
+  }
+}

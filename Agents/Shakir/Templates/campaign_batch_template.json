@@ -1,0 +1,31 @@
+{
+  "song_id": "CAT-###",
+  "release_status_verified": false,
+  "streaming_link_verified": false,
+  "posts": [
+    {
+      "platform": "TikTok",
+      "pillar": "MESSAGE",
+      "aspect_ratio": "9:16",
+      "caption": "",
+      "auto_publish": false,
+      "spend_usd": 0
+    },
+    {
+      "platform": "Instagram Reels",
+      "pillar": "SONG",
+      "aspect_ratio": "9:16",
+      "caption": "",
+      "auto_publish": false,
+      "spend_usd": 0
+    },
+    {
+      "platform": "YouTube Shorts",
+      "pillar": "STORY",
+      "aspect_ratio": "9:16",
+      "caption": "",
+      "auto_publish": false,
+      "spend_usd": 0
+    }
+  ]
+}

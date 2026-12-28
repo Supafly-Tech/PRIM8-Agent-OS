@@ -1,0 +1,116 @@
+#!/usr/bin/env python3
+"""Simone catalog manager: idempotent intake, SHA-256 dedupe, rename protection, and approved asset filing."""
+import hashlib
+import json
+import re
+import shutil
+import sys
+from pathlib import Path
+
+def sha256_file(path: Path) -> str:
+    h = hashlib.sha256()
+    with path.open("rb") as f:
+        for chunk in iter(lambda: f.read(65536), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+def normalize_title(title: str) -> str:
+    return re.sub(r"[^a-z0-9]+", "", title.lower())
+
+def load_ledger(path: Path) -> dict:
+    if path.exists():
+        return json.loads(path.read_text(encoding="utf-8"))
+    return {"next_cat_num": 1, "songs": {}, "seen_task_ids": [], "filed_assets": []}
+
+def save_ledger(path: Path, ledger: dict):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(ledger, indent=2) + "\n", encoding="utf-8")
+
+def intake_song(ledger: dict, task_id: str, title: str, source_file: Path, catalog_root: Path) -> dict:
+    if task_id in ledger["seen_task_ids"]:
+        return {"status": "IDEMPOTENT_SKIP", "task_id": task_id, "reason": "task_id already processed"}
+    if not source_file.exists():
+        return {"status": "FAILED", "task_id": task_id, "error": f"Source file missing: {source_file}"}
+
+    digest = sha256_file(source_file)
+    norm_title = normalize_title(title)
+    for cat_id, rec in ledger["songs"].items():
+        if rec["source_sha256"] == digest:
+            return {"status": "DUPLICATE_DETECTED", "existing_song_id": cat_id, "match": "sha256"}
+        if normalize_title(rec["title"]) == norm_title:
+            return {"status": "DUPLICATE_DETECTED", "existing_song_id": cat_id, "match": "title"}
+
+    song_id = f"CAT-{ledger['next_cat_num']:03d}"
+    ledger["next_cat_num"] += 1
+    song_dir = catalog_root / f"{song_id}_{re.sub(r'[^A-Za-z0-9_-]+', '_', title.strip())}"
+    for sub in ["Audio/Stems", "Audio/Mixes", "Audio/Masters", "Song Assets", "Promos/Clips", "Promos/Pics", "Promos/Posts", "Release Pack"]:
+        (song_dir / sub).mkdir(parents=True, exist_ok=True)
+
+    ledger["songs"][song_id] = {
+        "song_id": song_id,
+        "title": title,
+        "source_file": str(source_file),
+        "source_sha256": digest,
+        "folder": str(song_dir),
+        "status": "QUEUED",
+        "isrc": None,
+        "upc": None,
+    }
+    ledger["seen_task_ids"].append(task_id)
+    return {"status": "OK", "song_id": song_id, "folder": str(song_dir), "source_sha256": digest}
+
+def safe_rename_check(path: Path, new_name: str, owner_approved: bool = False) -> dict:
+    has_work = path.exists() and (path.is_file() or any(path.iterdir()))
+    if has_work and not owner_approved:
+        return {
+            "allowed": False,
+            "status": "APPROVAL_REQUIRED",
+            "reason": f"Path '{path.name}' already contains work. Ask Jacob before renaming to '{new_name}'.",
+        }
+    return {"allowed": True, "status": "APPROVED_TO_RENAME"}
+
+def file_approved_outputs(ledger: dict, song_id: str, master_wav: Path, lyrics_md: Path, approval: dict) -> dict:
+    if song_id not in ledger["songs"]:
+        return {"status": "FAILED", "error": f"Unknown song_id: {song_id}"}
+    if not master_wav.exists() or not lyrics_md.exists():
+        return {"status": "FAILED", "error": "Master WAV or Lyrics.md missing"}
+
+    master_sha = sha256_file(master_wav)
+    if approval.get("status") != "APPROVED" or approval.get("approved_by") != "Jacob":
+        return {"status": "BLOCKED", "error": "Gate G2 listening approval by Jacob is required before filing official master"}
+    if approval.get("approved_sha256") != master_sha:
+        return {"status": "BLOCKED", "error": "Approval invalidated: master WAV SHA-256 does not match approved_sha256"}
+
+    lyrics_text = lyrics_md.read_text(encoding="utf-8")
+    if song_id not in lyrics_text:
+        return {"status": "FAILED", "error": f"Lyrics.md does not reference {song_id}"}
+
+    song_dir = Path(ledger["songs"][song_id]["folder"])
+    master_dest = song_dir / "Audio/Masters" / master_wav.name
+    lyrics_dest = song_dir / "Song Assets" / "Lyrics.md"
+
+    if master_dest.exists() and sha256_file(master_dest) != master_sha:
+        return {"status": "BLOCKED", "error": "Destination master already exists with different content; refusing overwrite"}
+
+    shutil.copy2(master_wav, master_dest)
+    shutil.copy2(lyrics_md, lyrics_dest)
+
+    # Readback verification
+    if sha256_file(master_dest) != master_sha:
+        return {"status": "FAILED", "error": "Post-copy SHA-256 readback mismatch on master WAV"}
+
+    lyrics_sha = sha256_file(lyrics_dest)
+    entry = {
+        "song_id": song_id,
+        "master_dest": str(master_dest),
+        "master_sha256": master_sha,
+        "lyrics_dest": str(lyrics_dest),
+        "lyrics_sha256": lyrics_sha,
+        "approved_version": approval.get("approved_version"),
+    }
+    ledger["filed_assets"].append(entry)
+    ledger["songs"][song_id]["status"] = "COMPLETE"
+    return {"status": "ACCEPTED", **entry}
+
+if __name__ == "__main__":
+    print(json.dumps({"tool": "simone_catalog_manager", "status": "ready"}))

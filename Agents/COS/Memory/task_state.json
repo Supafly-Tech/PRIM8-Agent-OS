@@ -1,0 +1,13 @@
+{
+  "connections": {},
+  "tasks": [],
+  "visibility_gaps": [
+    "Windows local D:\\Business\\PRIM8 AGENCY\\Agents not accessible from cloud Linux sandbox",
+    "Live OAuth accounts (UnitedMasters, Spotify for Artists, Apple Music for Artists, TikTok, Instagram, YouTube) awaiting secure first-run owner authentication"
+  ],
+  "owner_decisions_pending": [
+    "Approve local Windows merge after reviewing backup diff",
+    "Complete secure first-run authentication for Nik\u00f3 accounts (Gate G0)",
+    "Schedule hands-on workflow demonstrations (Phase 4)"
+  ]
+}

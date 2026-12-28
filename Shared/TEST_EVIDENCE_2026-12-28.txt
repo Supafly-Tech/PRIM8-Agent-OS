@@ -1,0 +1,50 @@
+=== PRIM8 PORTABLE AGENT OS — VERIFIED TEST EVIDENCE (2026-12-28) ===
+--- 1. COS Individual Suite ---
+test_daily_report_no_hit_scoring (__main__.TestCOS.test_daily_report_no_hit_scoring) ... ok
+test_onboarding_detects_forbidden_secret_keys (__main__.TestCOS.test_onboarding_detects_forbidden_secret_keys) ... ok
+test_onboarding_reports_unconnected_without_secrets (__main__.TestCOS.test_onboarding_reports_unconnected_without_secrets) ... ok
+test_onboarding_requires_niko_confirmation (__main__.TestCOS.test_onboarding_requires_niko_confirmation) ... ok
+test_verify_single_lyrics_and_wav_audit (__main__.TestCOS.test_verify_single_lyrics_and_wav_audit) ... ok
+test_verify_single_lyrics_rejects_duplicates (__main__.TestCOS.test_verify_single_lyrics_rejects_duplicates) ... ok
+
+----------------------------------------------------------------------
+Ran 6 tests in 0.093s
+
+OK
+--- 2. Simone Individual Suite ---
+test_filing_enforces_gate_g2_and_readback (__main__.TestSimone.test_filing_enforces_gate_g2_and_readback) ... ok
+test_intake_dedupe_and_idempotency (__main__.TestSimone.test_intake_dedupe_and_idempotency) ... ok
+test_rename_protection_blocks_nonempty_dir (__main__.TestSimone.test_rename_protection_blocks_nonempty_dir) ... ok
+
+----------------------------------------------------------------------
+Ran 3 tests in 0.004s
+
+OK
+--- 3. Dre Individual Suite ---
+test_master_export_gate_blocks_unapproved_and_version_rotation (__main__.TestDre.test_master_export_gate_blocks_unapproved_and_version_rotation) ... ok
+test_real_ebur128_measurement (__main__.TestDre.test_real_ebur128_measurement) ... ok
+test_single_lyrics_md_flags_uncertain_and_updates_version (__main__.TestDre.test_single_lyrics_md_flags_uncertain_and_updates_version) ... ok
+
+----------------------------------------------------------------------
+Ran 3 tests in 0.100s
+
+OK
+--- 4. Shakir Individual Suite ---
+test_campaign_validator_blocks_unverified_claims_and_autopublish (__main__.TestShakir.test_campaign_validator_blocks_unverified_claims_and_autopublish) ... ok
+test_campaign_validator_passes_clean_draft_batch (__main__.TestShakir.test_campaign_validator_passes_clean_draft_batch) ... ok
+test_perf_analyzer_handles_missing_retention (__main__.TestShakir.test_perf_analyzer_handles_missing_retention) ... ok
+test_reuses_cos_authorized_connections (__main__.TestShakir.test_reuses_cos_authorized_connections) ... ok
+
+----------------------------------------------------------------------
+Ran 4 tests in 0.000s
+
+OK
+--- 5. Cross-Agent Integration & Portability Suite ---
+test_end_to_end_supervised_pipeline (__main__.TestIntegrationAndPortability.test_end_to_end_supervised_pipeline) ... ok
+test_handoff_validator_blocks_leaked_secret_and_duplicate_task (__main__.TestIntegrationAndPortability.test_handoff_validator_blocks_leaked_secret_and_duplicate_task) ... ok
+test_runtime_portability_files_and_shared_structure (__main__.TestIntegrationAndPortability.test_runtime_portability_files_and_shared_structure) ... ok
+
+----------------------------------------------------------------------
+Ran 3 tests in 0.091s
+
+OK

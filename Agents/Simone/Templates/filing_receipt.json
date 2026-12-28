@@ -1,0 +1,9 @@
+{
+  "task_id": "FILE-001",
+  "song_id": "CAT-001",
+  "master_dest": "",
+  "master_sha256": "",
+  "lyrics_dest": "",
+  "lyrics_sha256": "",
+  "status": "ACCEPTED"
+}

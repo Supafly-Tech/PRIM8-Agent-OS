@@ -1,0 +1,174 @@
+#!/usr/bin/env python3
+"""Cross-agent integration & runtime portability test suite (run AFTER individual agent acceptance)."""
+import json
+import math
+import struct
+import sys
+import tempfile
+import unittest
+import wave
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / "Shared/Workflow-Contracts"))
+sys.path.insert(0, str(ROOT / "Agents/COS/Tools"))
+sys.path.insert(0, str(ROOT / "Agents/Simone/Tools"))
+sys.path.insert(0, str(ROOT / "Agents/Dre/Tools"))
+sys.path.insert(0, str(ROOT / "Agents/Shakir/Tools"))
+
+import validate_handoff as vh
+import onboarding_check as cos_onboard  # COS first
+import audio_meta_audit
+import daily_report_builder
+import catalog_manager as cm
+import audio_qc
+import lyrics_md_generator as lmg
+import master_export_gate as meg
+import campaign_validator
+
+def make_wav(path: Path, amp: int = 8000, sr: int = 44100, sec: float = 0.5):
+    with wave.open(str(path), "wb") as w:
+        w.setnchannels(2)
+        w.setsampwidth(2)
+        w.setframerate(sr)
+        frames = bytearray()
+        for i in range(int(sr * sec)):
+            val = int(amp * math.sin(2 * math.pi * 440 * i / sr))
+            frames.extend(struct.pack("<hh", val, val))
+        w.writeframes(bytes(frames))
+
+class TestIntegrationAndPortability(unittest.TestCase):
+    def test_end_to_end_supervised_pipeline(self):
+        with tempfile.TemporaryDirectory() as td:
+            d = Path(td)
+            src = d / "Inbox/fixture_demo.wav"
+            src.parent.mkdir(parents=True, exist_ok=True)
+            make_wav(src, amp=8000)
+            orig_sha = cm.sha256_file(src)
+
+            # 1. Simone intake
+            ledger = {"next_cat_num": 1, "songs": {}, "seen_task_ids": [], "filed_assets": []}
+            intake = cm.intake_song(ledger, "TASK-INT-001", "Fixture Signal", src, d / "Catalog")
+            self.assertEqual(intake["status"], "OK")
+            song_id = intake["song_id"]
+            self.assertEqual(cm.sha256_file(src), orig_sha)
+
+            # 2. Duplicate intake rejected
+            dup = cm.intake_song(ledger, "TASK-INT-002", "Fixture Signal Copy", src, d / "Catalog")
+            self.assertEqual(dup["status"], "DUPLICATE_DETECTED")
+
+            # 3. Dre audio QC + ONE canonical timestamped Lyrics.md
+            cand = d / "DreWork/fixture_cand_v01.wav"
+            cand.parent.mkdir(parents=True, exist_ok=True)
+            make_wav(cand, amp=8000)
+            qc = audio_qc.analyze_wav(cand)
+            self.assertTrue(qc["measured"])
+            self.assertFalse(qc["official_export_allowed"])
+
+            lyr = lmg.generate_lyrics_md(
+                d / "DreWork", song_id, "Fixture Signal", src, "v01",
+                [{"timestamp": "00:00.50", "text": "Synthetic test lyric", "uncertain_word": True}],
+            )
+            self.assertEqual(lyr["filename"], "Lyrics.md")
+
+            # 4. Official export blocked without Jacob G2 approval
+            blocked = meg.export_official_master(cand, d / "DreExport", "v01", {"status": "PENDING"})
+            self.assertFalse(blocked["exported"])
+
+            # 5. Jacob grants exact-version G2 listening approval
+            cand_sha = meg.sha256_file(cand)
+            approval = {
+                "required": True,
+                "gate": "G2",
+                "status": "APPROVED",
+                "approved_by": "Jacob",
+                "approved_version": "v01",
+                "approved_sha256": cand_sha,
+                "approved_scope": "official master export & internal filing",
+            }
+            exp = meg.export_official_master(cand, d / "DreExport", "v01", approval)
+            self.assertTrue(exp["exported"])
+
+            # 6. Validate handoff receipt & Simone filing
+            receipt = {
+                "task_id": "TASK-FILE-001",
+                "song_id": song_id,
+                "sender": "Dre",
+                "receiver": "Simone",
+                "status": "COMPLETE",
+                "timestamp": "2026-12-28T12:00:00-08:00",
+                "timezone": "America/Los_Angeles",
+                "source_refs": [{"path": str(src), "version": "v01", "sha256": orig_sha}],
+                "output_refs": [{"path": exp["dest"], "version": "v01", "sha256": exp["sha256"]}],
+                "checks_performed": ["sha256_verified", "ebur128_measured", "single_lyrics_md"],
+                "next_step": "COS verification",
+                "deliverable": "Official master WAV + single Lyrics.md",
+                "missing_inputs": [],
+                "blockers": [],
+                "approval": approval,
+                "acknowledgment": {"state": "ACCEPTED", "by": "Simone", "reason": None, "timestamp": "2026-12-28T12:01:00-08:00"},
+            }
+            ok, errs = vh.validate_handoff(receipt, seen_task_ids=set())
+            self.assertTrue(ok, errs)
+
+            filed = cm.file_approved_outputs(ledger, song_id, Path(exp["dest"]), Path(lyr["file"]), approval)
+            self.assertEqual(filed["status"], "ACCEPTED")
+
+            # 7. COS verifies filed master + single Lyrics.md (never generates duplicate)
+            cos_lyr = audio_meta_audit.verify_single_lyrics(Path(filed["lyrics_dest"]).parent, song_id)
+            self.assertEqual(cos_lyr["status"], "VERIFIED")
+            self.assertEqual(cos_lyr["count"], 1)
+            self.assertFalse(cos_lyr["generated_duplicate"])
+
+            report = daily_report_builder.build_report({
+                "tasks": [{"agent": "Simone", "task_id": "TASK-FILE-001", "status": "COMPLETE", "summary": f"Filed {song_id}"}],
+                "visibility_gaps": ["Live OAuth not connected"],
+                "owner_decisions_pending": [],
+            })
+            self.assertIn("Hit scoring performed: **NO**", report)
+
+            # 8. Shakir draft batch check (no auto-publish, no unverified claims)
+            ok_camp, errs_camp = campaign_validator.validate_batch({
+                "release_status_verified": False,
+                "streaming_link_verified": False,
+                "posts": [
+                    {"platform": "TikTok", "aspect_ratio": "9:16", "caption": "Late night draft teaser.", "auto_publish": False, "spend_usd": 0},
+                    {"platform": "Instagram Reels", "aspect_ratio": "9:16", "caption": "Follow Nikó.", "auto_publish": False, "spend_usd": 0},
+                    {"platform": "YouTube Shorts", "aspect_ratio": "9:16", "caption": "Studio mood.", "auto_publish": False, "spend_usd": 0},
+                ],
+            })
+            self.assertTrue(ok_camp, errs_camp)
+
+    def test_handoff_validator_blocks_leaked_secret_and_duplicate_task(self):
+        receipt = json.loads((ROOT / "Shared/Workflow-Contracts/handoff_receipt_template.json").read_text(encoding="utf-8"))
+        receipt["task_id"] = "TASK-DUP-1"
+        ok_dup, errs_dup = vh.validate_handoff(receipt, seen_task_ids={"TASK-DUP-1"})
+        self.assertFalse(ok_dup)
+        self.assertTrue(any("Duplicate task_id" in e for e in errs_dup))
+
+        receipt["deliverable"] = "api_key=ABCDEFGH1234567890"
+        ok_sec, errs_sec = vh.validate_handoff(receipt, seen_task_ids=set())
+        self.assertFalse(ok_sec)
+        self.assertTrue(any("secret" in e.lower() for e in errs_sec))
+
+    def test_runtime_portability_files_and_shared_structure(self):
+        required_runtimes = [
+            "Shared/Runtimes/CLAUDE.md",
+            "Shared/Runtimes/CODEX_INSTRUCTIONS.md",
+            "Shared/Runtimes/CHATGPT_PROJECT_INSTRUCTIONS.md",
+            "Shared/Runtimes/CUE_PROFILE_SETUP.md",
+            "Shared/Runtimes/GENERIC_STARTUP.md",
+        ]
+        for rel in required_runtimes:
+            p = ROOT / rel
+            self.assertTrue(p.exists(), f"Missing runtime adapter: {rel}")
+            self.assertIn("OPERATING_POLICY.md", p.read_text(encoding="utf-8"))
+
+        for agent in ["COS", "Simone", "Dre", "Shakir"]:
+            base = ROOT / "Agents" / agent
+            self.assertTrue((base / "AGENTS.md").exists())
+            for sub in ["Knowledge", "Skills", "Workflows", "Tools", "Memory", "Templates", "Tests"]:
+                self.assertTrue((base / sub).is_dir(), f"Missing {agent}/{sub}")
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)
