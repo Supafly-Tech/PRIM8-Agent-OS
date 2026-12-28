@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Independent unit & regression tests for COS."""
 import json
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -26,6 +27,27 @@ def make_test_wav(path: Path, duration_sec: float = 0.5, sr: int = 44100):
             val = int(16000 * math.sin(2 * math.pi * 440 * i / sr))
             frames.extend(struct.pack("<hh", val, val))
         w.writeframes(bytes(frames))
+
+def make_float_wav(path: Path, duration_sec: float = 0.5, sr: int = 44100):
+    """32-bit IEEE float stereo WAV, which Python's wave module cannot read."""
+    frames = bytearray()
+    for i in range(int(sr * duration_sec)):
+        val = 0.5 * math.sin(2 * math.pi * 440 * i / sr)
+        frames.extend(struct.pack("<ff", val, val))
+    fmt = struct.pack("<HHIIHH", 3, 2, sr, sr * 8, 8, 32)
+    body = b"WAVE" + b"fmt " + struct.pack("<I", len(fmt)) + fmt + b"data" + struct.pack("<I", len(frames)) + bytes(frames)
+    path.write_bytes(b"RIFF" + struct.pack("<I", len(body)) + body)
+
+def run_audit(audio: Path):
+    """Run the audit command next to a Lyrics.md that verifies, so only the audio can fail it."""
+    lyrics = audio.parent / "Lyrics.md"
+    lyrics.write_text("# Lyrics\nsong_id: CAT-099\nsource_version: v01\n[00:00.00] Test line\n", encoding="utf-8")
+    proc = subprocess.run(
+        [sys.executable, str(COS_TOOLS / "audio_meta_audit.py"), "--audio", str(audio),
+         "--lyrics", str(lyrics), "--song-id", "CAT-099"],
+        capture_output=True, text=True
+    )
+    return proc.returncode, proc.stdout
 
 class TestCOS(unittest.TestCase):
     def test_onboarding_reports_unconnected_without_secrets(self):
@@ -87,6 +109,102 @@ class TestCOS(unittest.TestCase):
             (d / "Lyrics.md").write_text("CAT-099", encoding="utf-8")
             (d / "Lyrics_copy.md").write_text("copy", encoding="utf-8")
             self.assertEqual(audio_meta_audit.verify_single_lyrics(d / "Lyrics.md", "CAT-099")["status"], "DUPLICATE_ERROR")
+
+    def assert_audit_refuses(self, audio: Path):
+        code, out = run_audit(audio)
+        self.assertEqual(code, 1, out)
+        report = json.loads(out)
+        self.assertEqual(report["lyrics"]["status"], "VERIFIED")
+        self.assertIn("wav_error", report["audio"])
+
+    def test_audit_fails_on_random_bytes_named_wav(self):
+        with tempfile.TemporaryDirectory() as td:
+            audio = Path(td) / "noise.wav"
+            audio.write_bytes(bytes(range(256)) * 16)
+            self.assert_audit_refuses(audio)
+
+    @unittest.skipUnless(shutil.which("ffmpeg"), "ffmpeg needed to build the FLAC fixture")
+    def test_audit_fails_on_other_format_renamed_to_wav(self):
+        with tempfile.TemporaryDirectory() as td:
+            source = Path(td) / "source.wav"
+            make_test_wav(source)
+            audio = Path(td) / "renamed.wav"
+            subprocess.run(["ffmpeg", "-v", "error", "-i", str(source), "-f", "flac", str(audio)], check=True)
+            self.assert_audit_refuses(audio)
+
+    def test_audit_fails_on_wav_with_zero_sample_rate(self):
+        with tempfile.TemporaryDirectory() as td:
+            audio = Path(td) / "zero_rate.wav"
+            make_test_wav(audio)
+            header = bytearray(audio.read_bytes())
+            header[24:28] = bytes(4)
+            audio.write_bytes(bytes(header))
+            self.assert_audit_refuses(audio)
+
+    def test_audit_passes_integer_wav(self):
+        with tempfile.TemporaryDirectory() as td:
+            audio = Path(td) / "int16.wav"
+            make_test_wav(audio)
+            code, out = run_audit(audio)
+            self.assertEqual(code, 0, out)
+            self.assertNotIn("wav_error", json.loads(out)["audio"])
+
+    @unittest.skipUnless(shutil.which("ffprobe"), "ffprobe needed to read float WAVs")
+    def test_audit_passes_float_wav(self):
+        with tempfile.TemporaryDirectory() as td:
+            audio = Path(td) / "float32.wav"
+            make_float_wav(audio)
+            code, out = run_audit(audio)
+            self.assertEqual(code, 0, out)
+            info = json.loads(out)["audio"]
+            self.assertNotIn("wav_error", info)
+            self.assertEqual((info["channels"], info["sample_rate_hz"], info["bit_depth"]), (2, 44100, 32))
+
+    def test_onboarding_finds_nested_secret_keys_without_values(self):
+        state = {"connections": {"TikTok": {"auth": {"Token": "s3cret-value"}}}}
+        report = onboarding_check.check_accounts(state)
+        self.assertEqual(report["secrets_detected"],
+                         [{"platform": "TikTok", "forbidden_keys": ["auth.Token"], "credentials_stored": True}])
+        stored = {a["platform"]: a["credentials_stored"] for a in report["accounts"]}
+        self.assertTrue(stored.pop("TikTok"))
+        self.assertFalse(any(stored.values()))
+        self.assertNotIn("s3cret-value", json.dumps(report))
+
+    def test_onboarding_finds_secret_keys_under_unlisted_platform(self):
+        state = {"connections": {"SoundCloud": {"sessions": [{"API_KEY": "s3cret-value"}]}}}
+        report = onboarding_check.check_accounts(state)
+        self.assertEqual(report["secrets_detected"],
+                         [{"platform": "SoundCloud", "forbidden_keys": ["sessions.0.API_KEY"], "credentials_stored": True}])
+        self.assertNotIn("s3cret-value", json.dumps(report))
+
+    def test_onboarding_finds_secret_keys_outside_platform_records(self):
+        state = {"auth": {"token": "s3cret-value"}, "connections": {"Cookie": "other-s3cret"}}
+        report = onboarding_check.check_accounts(state)
+        self.assertEqual(report["secrets_detected"],
+                         [{"platform": None, "forbidden_keys": ["auth.token", "connections.Cookie"], "credentials_stored": True}])
+        self.assertNotIn("s3cret", json.dumps(report))
+
+    def test_onboarding_never_echoes_secret_inside_reported_fields(self):
+        state = {"connections": {"YouTube": {
+            "artist_account_confirmed": {"password": "s3cret-value"},
+            "missing_permissions": [{"secret": "other-s3cret"}],
+        }}}
+        report = onboarding_check.check_accounts(state)
+        self.assertEqual(report["secrets_detected"][0]["forbidden_keys"],
+                         ["artist_account_confirmed.password", "missing_permissions.0.secret"])
+        self.assertNotIn("s3cret", json.dumps(report))
+
+    def test_onboarding_reports_secret_in_non_object_record(self):
+        state = {"connections": {"TikTok": [{"refresh_token": "s3cret-value"}]}}
+        report = onboarding_check.check_accounts(state)
+        self.assertEqual(report["secrets_detected"][0]["forbidden_keys"], ["0.refresh_token"])
+        tiktok = [a for a in report["accounts"] if a["platform"] == "TikTok"][0]
+        self.assertEqual(tiktok["status"], "NOT_CONNECTED")
+
+    def test_daily_report_does_not_claim_unchecked_actions(self):
+        report = daily_report_builder.build_report({})
+        self.assertIn("- External posts/spends/deletions: **NOT CHECKED** by this report.\n", report)
+        self.assertNotIn("**NONE**", report)
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

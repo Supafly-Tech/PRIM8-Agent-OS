@@ -46,7 +46,7 @@ def build_report(state: dict) -> str:
         "## Self-Review & Governance",
         "- Hit scoring performed: **NO** (per D-005).",
         "- Release timing / next single decided by agent: **NO** (Jacob decides).",
-        "- External posts/spends/deletions executed: **NONE**.",
+        "- External posts/spends/deletions: **NOT CHECKED** by this report.",
     ])
     return "\n".join(lines) + "\n"
 

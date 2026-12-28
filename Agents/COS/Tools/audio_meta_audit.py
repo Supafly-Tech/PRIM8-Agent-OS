@@ -7,8 +7,10 @@ import re
 import shutil
 import subprocess
 import sys
-import wave
 from pathlib import Path
+
+sys.path.append(str(Path(__file__).resolve().parents[2] / "Dre" / "Tools"))
+from audio_qc import read_wav_properties
 
 def sha256_file(path: Path) -> str:
     h = hashlib.sha256()
@@ -87,11 +89,11 @@ def audit_wav(wav_path: Path) -> dict:
     }
     if wav_path.suffix.lower() == ".wav":
         try:
-            with wave.open(str(wav_path), "rb") as w:
-                info["channels"] = w.getnchannels()
-                info["sample_rate_hz"] = w.getframerate()
-                info["bit_depth"] = w.getsampwidth() * 8
-                info["duration_sec"] = round(w.getnframes() / float(w.getframerate()), 3)
+            properties = read_wav_properties(wav_path)
+            if properties is None:
+                info["wav_error"] = "not a readable WAV file"
+            else:
+                info.update(properties)
         except Exception as exc:
             info["wav_error"] = str(exc)
         info["loudness"] = measure_ebur128(wav_path)
@@ -111,7 +113,8 @@ def main():
         "hit_scoring_performed": False,
     }
     print(json.dumps(out, indent=2))
-    sys.exit(0 if out["audio"].get("exists") and out["lyrics"]["status"] == "VERIFIED" else 1)
+    audio_ok = out["audio"].get("exists") and "wav_error" not in out["audio"]
+    sys.exit(0 if audio_ok and out["lyrics"]["status"] == "VERIFIED" else 1)
 
 if __name__ == "__main__":
     main()
