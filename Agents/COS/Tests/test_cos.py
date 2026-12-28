@@ -74,7 +74,7 @@ class TestCOS(unittest.TestCase):
     def test_daily_report_no_hit_scoring(self):
         report = daily_report_builder.build_report({
             "tasks": [{"agent": "Dre", "task_id": "T-1", "status": "BLOCKED", "blocker_reason": "Awaiting G2"}],
-            "visibility_gaps": ["Local D:\ drive inaccessible"],
+            "visibility_gaps": ["Local D:\\ drive inaccessible"],
             "owner_decisions_pending": ["Listen to v02 candidate"],
         })
         self.assertIn("Hit scoring performed: **NO**", report)
