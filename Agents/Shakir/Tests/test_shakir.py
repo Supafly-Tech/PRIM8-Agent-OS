@@ -75,6 +75,17 @@ class TestShakir(unittest.TestCase):
         posts[0]["caption"] += " https://example.com/other"
         self.assertFalse(campaign_validator.validate_batch(batch)[0])
 
+    def test_verified_link_inside_brackets_or_before_punctuation(self):
+        approved = "https://example.com/release"
+        def check(caption):
+            posts = [{"platform": p, "aspect_ratio": "9:16", "caption": caption}
+                     for p in campaign_validator.REQUIRED_PLATFORMS]
+            return campaign_validator.validate_batch({"posts": posts, "streaming_link_verified": True,
+                                                      "verified_streaming_urls": [approved]})[0]
+        for caption in (f"Listen ({approved}).", f"Listen: {approved}, then follow.", f"Hear it [{approved}]!"):
+            self.assertTrue(check(caption), caption)
+        for caption in (f"Listen ({approved}/other).", f"Listen {approved}2", "Listen (https://example.com/other)."):
+            self.assertFalse(check(caption), caption)
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

@@ -9,6 +9,16 @@ REQUIRED_PLATFORMS = {"TikTok", "Instagram Reels", "YouTube Shorts"}
 LINK_RE = re.compile(r"""(?i)(?:https?://|www\.)[^\s<>"']*""")
 LIVE_CLAIM_RE = re.compile(r"(?i)\b(out now|out today|stream now|available now|available today|available everywhere|drops today|pre-?save now)\b")
 
+TRAILING_PUNCTUATION = ".,;:!?)]}\u201d\u2019\u2026"
+
+def link_is_approved(url: str, approved_urls: list[str]) -> bool:
+    """Exact match, allowing for sentence punctuation or brackets written right after the link."""
+    while url not in approved_urls:
+        if not url or url[-1] not in TRAILING_PUNCTUATION:
+            return False
+        url = url[:-1]
+    return True
+
 def validate_batch(batch: dict) -> tuple[bool, list[str]]:
     errors = []
     posts = batch.get("posts", [])
@@ -29,7 +39,7 @@ def validate_batch(batch: dict) -> tuple[bool, list[str]]:
         caption = p.get("caption", "")
         if LIVE_CLAIM_RE.search(caption) and not (release_verified and verified_link):
             errors.append(f"Post {i}: contains unverified live/pre-save claim without Simone verification")
-        if any(not verified_link or url not in approved_urls for url in LINK_RE.findall(caption)):
+        if any(not verified_link or not link_is_approved(url, approved_urls) for url in LINK_RE.findall(caption)):
             errors.append(f"Post {i}: contains a link that has not been verified")
         if p.get("aspect_ratio") not in {"9:16", "vertical"}:
             errors.append(f"Post {i}: short-form draft should be 9:16 vertical (got {p.get('aspect_ratio')})")
