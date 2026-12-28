@@ -92,5 +92,29 @@ class TestDre(unittest.TestCase):
             make_wav(song, amp=6000)
             self.assertEqual(meg.export_official_master(song, d / "out", "v01", approve(song))["status"], "BLOCKED")
 
+    def test_concurrent_exports_preserve_one_approved_master(self):
+        from concurrent.futures import ThreadPoolExecutor
+        from threading import Barrier
+
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            ready = Barrier(2)
+            def export(amplitude):
+                folder = root / str(amplitude)
+                folder.mkdir()
+                candidate = folder / "song.wav"
+                make_wav(candidate, amp=amplitude)
+                approval = {"status": "APPROVED", "approved_by": "Jacob", "approved_version": "v01",
+                            "approved_sha256": meg.sha256_file(candidate)}
+                ready.wait(timeout=10)
+                return meg.export_official_master(candidate, root / "out", "v01", approval)
+
+            with ThreadPoolExecutor(max_workers=2) as pool:
+                results = list(pool.map(export, (8000, 8500)))
+            self.assertCountEqual([r["status"] for r in results], ["APPROVED", "BLOCKED"])
+            winner = next(r for r in results if r["exported"])
+            self.assertEqual(meg.sha256_file(Path(winner["dest"])), winner["sha256"])
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

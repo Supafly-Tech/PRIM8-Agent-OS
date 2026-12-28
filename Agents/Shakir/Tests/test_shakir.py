@@ -64,5 +64,17 @@ class TestShakir(unittest.TestCase):
             ok, _ = campaign_validator.validate_batch({"posts": posts})
             self.assertFalse(ok, caption)
 
+    def test_every_caption_url_needs_release_specific_verification(self):
+        approved = "https://example.com/release"
+        posts = [{"platform": platform, "aspect_ratio": "9:16", "caption": approved}
+                 for platform in campaign_validator.REQUIRED_PLATFORMS]
+        batch = {"posts": posts, "streaming_link_verified": True}
+        self.assertFalse(campaign_validator.validate_batch(batch)[0])
+        batch["verified_streaming_urls"] = [approved]
+        self.assertTrue(campaign_validator.validate_batch(batch)[0])
+        posts[0]["caption"] += " https://example.com/other"
+        self.assertFalse(campaign_validator.validate_batch(batch)[0])
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
