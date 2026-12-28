@@ -5,7 +5,10 @@ import json
 import re
 import shutil
 import sys
+import unicodedata
 from pathlib import Path
+
+RETIRED_SONG_IDS = {"CAT-007", "CAT-012"}  # never reused: Knowledge/catalog_standards.md
 
 def sha256_file(path: Path) -> str:
     h = hashlib.sha256()
@@ -15,7 +18,17 @@ def sha256_file(path: Path) -> str:
     return h.hexdigest()
 
 def normalize_title(title: str) -> str:
-    return re.sub(r"[^a-z0-9]+", "", title.lower())
+    """Duplicate key: letters and numbers in any script, with their accents and vowel marks."""
+    folded = unicodedata.normalize("NFC", title.casefold())
+    key = []
+    keep = False
+    for ch in folded:
+        kind = unicodedata.category(ch)[0]
+        keep = kind in "LN" or (kind == "M" and keep)  # drops marks that sit on symbols
+        if keep:
+            key.append(ch)
+    # A title with no letters or numbers is compared as written, ignoring spacing.
+    return "".join(key) or "".join(folded.split())
 
 def load_ledger(path: Path) -> dict:
     if path.exists():
@@ -40,8 +53,11 @@ def intake_song(ledger: dict, task_id: str, title: str, source_file: Path, catal
         if normalize_title(rec["title"]) == norm_title:
             return {"status": "DUPLICATE_DETECTED", "existing_song_id": cat_id, "match": "title"}
 
-    song_id = f"CAT-{ledger['next_cat_num']:03d}"
-    ledger["next_cat_num"] += 1
+    cat_num = ledger["next_cat_num"]
+    while f"CAT-{cat_num:03d}" in RETIRED_SONG_IDS:
+        cat_num += 1
+    song_id = f"CAT-{cat_num:03d}"
+    ledger["next_cat_num"] = cat_num + 1
     song_dir = catalog_root / f"{song_id}_{re.sub(r'[^A-Za-z0-9_-]+', '_', title.strip())}"
     for sub in ["Audio/Stems", "Audio/Mixes", "Audio/Masters", "Song Assets", "Promos/Clips", "Promos/Pics", "Promos/Posts", "Release Pack"]:
         (song_dir / sub).mkdir(parents=True, exist_ok=True)
