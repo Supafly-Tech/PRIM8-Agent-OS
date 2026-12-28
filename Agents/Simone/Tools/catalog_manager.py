@@ -54,7 +54,8 @@ def intake_song(ledger: dict, task_id: str, title: str, source_file: Path, catal
             return {"status": "DUPLICATE_DETECTED", "existing_song_id": cat_id, "match": "title"}
 
     cat_num = ledger["next_cat_num"]
-    while f"CAT-{cat_num:03d}" in RETIRED_SONG_IDS:
+    taken = RETIRED_SONG_IDS | ledger["songs"].keys()  # a stale counter must not replace a record
+    while f"CAT-{cat_num:03d}" in taken:
         cat_num += 1
     song_id = f"CAT-{cat_num:03d}"
     ledger["next_cat_num"] = cat_num + 1

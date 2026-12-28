@@ -128,5 +128,19 @@ class TestSimone(unittest.TestCase):
                 self.assertEqual(result["status"], "DUPLICATE_DETECTED")
                 self.assertEqual(result["match"], "title")
 
+    def test_intake_never_replaces_a_record_when_counter_is_stale(self):
+        with tempfile.TemporaryDirectory() as td:
+            d = Path(td)
+            old = {"song_id": "CAT-006", "title": "Old Song", "source_sha256": "0" * 64}
+            ledger = {"next_cat_num": 6, "songs": {"CAT-006": dict(old)}, "seen_task_ids": [], "filed_assets": []}
+            src = d / "new.wav"
+            src.write_bytes(b"NEW_AUDIO")
+
+            result = cm.intake_song(ledger, "T-1", "New Song", src, d / "Catalog")
+
+            self.assertEqual(ledger["songs"]["CAT-006"], old)
+            self.assertEqual(result["song_id"], "CAT-008")  # 006 is taken, 007 is retired
+            self.assertEqual(ledger["next_cat_num"], 9)
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
