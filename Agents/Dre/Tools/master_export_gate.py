@@ -3,7 +3,11 @@
 import hashlib
 import json
 import shutil
+import sys
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import audio_qc
 
 def sha256_file(path: Path) -> str:
     h = hashlib.sha256()
@@ -22,8 +26,13 @@ def export_official_master(candidate_wav: Path, export_dir: Path, version: str, 
     if approval.get("approved_sha256") != candidate_sha or approval.get("approved_version") != version:
         return {"exported": False, "status": "INVALIDATED", "error": "Approval does not match exact candidate version/SHA-256"}
 
+    if not audio_qc.analyze_wav(candidate_wav).get("technical_pass"):
+        return {"exported": False, "status": "BLOCKED", "error": "Technical QC failed or unmeasured (-14 to -9 LUFS, <= -1.0 dBTP)"}
+
     export_dir.mkdir(parents=True, exist_ok=True)
     dest = export_dir / f"{candidate_wav.stem}_OFFICIAL_{version}.wav"
+    if dest.exists() and sha256_file(dest) != candidate_sha:
+        return {"exported": False, "status": "BLOCKED", "error": "Official master already exists with different content; refusing overwrite"}
     shutil.copy2(candidate_wav, dest)
     return {
         "exported": True,

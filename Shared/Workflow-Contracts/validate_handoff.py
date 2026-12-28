@@ -63,6 +63,8 @@ def validate_handoff(receipt: Dict, seen_task_ids: Set[str] | None = None) -> Tu
             if approval.get("approved_by") != "Jacob":
                 errors.append("Approval must be granted by Jacob (not an agent)")
             # Exact-version lock check
+            if not approval.get("approved_sha256"):
+                errors.append("Approval must include approved_sha256 (exact-version lock)")
             output_refs = receipt.get("output_refs", [])
             if output_refs and approval.get("approved_sha256"):
                 matching = any(ref.get("sha256") == approval.get("approved_sha256") for ref in output_refs if isinstance(ref, dict))

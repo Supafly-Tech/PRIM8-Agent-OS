@@ -6,7 +6,8 @@ import sys
 from pathlib import Path
 
 REQUIRED_PLATFORMS = {"TikTok", "Instagram Reels", "YouTube Shorts"}
-LIVE_CLAIM_RE = re.compile(r"(?i)\b(out now|stream now|available everywhere|drops today|pre-?save now)\b")
+LINK_RE = re.compile(r"(?i)(https?://|www\.)")
+LIVE_CLAIM_RE = re.compile(r"(?i)\b(out now|out today|stream now|available now|available today|available everywhere|drops today|pre-?save now)\b")
 
 def validate_batch(batch: dict) -> tuple[bool, list[str]]:
     errors = []
@@ -25,6 +26,8 @@ def validate_batch(batch: dict) -> tuple[bool, list[str]]:
         caption = p.get("caption", "")
         if LIVE_CLAIM_RE.search(caption) and not (release_verified and verified_link):
             errors.append(f"Post {i}: contains unverified live/pre-save claim without Simone verification")
+        if LINK_RE.search(caption) and not verified_link:
+            errors.append(f"Post {i}: contains a link that has not been verified")
         if p.get("aspect_ratio") not in {"9:16", "vertical"}:
             errors.append(f"Post {i}: short-form draft should be 9:16 vertical (got {p.get('aspect_ratio')})")
 

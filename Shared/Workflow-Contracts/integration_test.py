@@ -151,6 +151,13 @@ class TestIntegrationAndPortability(unittest.TestCase):
         self.assertFalse(ok_sec)
         self.assertTrue(any("secret" in e.lower() for e in errs_sec))
 
+    def test_approval_without_fingerprint_is_rejected(self):
+        receipt = json.loads((ROOT / "Shared/Workflow-Contracts/handoff_receipt_template.json").read_text(encoding="utf-8"))
+        receipt["approval"] = {"required": True, "status": "APPROVED", "approved_by": "Jacob"}
+        ok, errs = vh.validate_handoff(receipt, seen_task_ids=set())
+        self.assertFalse(ok)
+        self.assertTrue(any("approved_sha256" in e for e in errs), errs)
+
     def test_runtime_portability_files_and_shared_structure(self):
         required_runtimes = [
             "Shared/Runtimes/CLAUDE.md",

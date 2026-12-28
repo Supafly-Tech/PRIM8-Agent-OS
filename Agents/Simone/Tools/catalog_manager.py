@@ -92,6 +92,9 @@ def file_approved_outputs(ledger: dict, song_id: str, master_wav: Path, lyrics_m
     if master_dest.exists() and sha256_file(master_dest) != master_sha:
         return {"status": "BLOCKED", "error": "Destination master already exists with different content; refusing overwrite"}
 
+    if lyrics_dest.exists() and sha256_file(lyrics_dest) != sha256_file(lyrics_md):
+        return {"status": "BLOCKED", "error": "Filed Lyrics.md differs; refusing overwrite without Jacob's yes"}
+
     shutil.copy2(master_wav, master_dest)
     shutil.copy2(lyrics_md, lyrics_dest)
 

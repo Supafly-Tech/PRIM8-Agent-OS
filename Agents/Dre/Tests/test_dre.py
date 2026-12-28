@@ -78,5 +78,19 @@ class TestDre(unittest.TestCase):
             self.assertFalse(inv["exported"])
             self.assertEqual(inv["status"], "INVALIDATED")
 
+    def test_export_blocks_failed_qc_and_overwrite(self):
+        with tempfile.TemporaryDirectory() as td:
+            d = Path(td)
+            def approve(p):
+                return {"status": "APPROVED", "approved_by": "Jacob", "approved_version": "v01", "approved_sha256": meg.sha256_file(p)}
+            loud = d / "loud.wav"
+            make_wav(loud, amp=32767)
+            self.assertEqual(meg.export_official_master(loud, d / "out", "v01", approve(loud))["status"], "BLOCKED")
+            song = d / "song.wav"
+            make_wav(song, amp=8000)
+            self.assertTrue(meg.export_official_master(song, d / "out", "v01", approve(song))["exported"])
+            make_wav(song, amp=6000)
+            self.assertEqual(meg.export_official_master(song, d / "out", "v01", approve(song))["status"], "BLOCKED")
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

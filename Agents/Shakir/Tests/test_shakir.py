@@ -57,5 +57,12 @@ class TestShakir(unittest.TestCase):
         self.assertEqual(res["posts_missing_retention"], 1)
         self.assertEqual(res["items"][0]["retention_status"], "UNAVAILABLE")
 
+    def test_campaign_validator_blocks_more_claims_and_unchecked_links(self):
+        for caption in ("Available now", "New single out today", "Listen https://example.com/x"):
+            posts = [{"platform": p, "aspect_ratio": "9:16", "caption": caption, "auto_publish": False, "spend_usd": 0}
+                     for p in campaign_validator.REQUIRED_PLATFORMS]
+            ok, _ = campaign_validator.validate_batch({"posts": posts})
+            self.assertFalse(ok, caption)
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
