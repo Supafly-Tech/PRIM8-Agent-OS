@@ -87,5 +87,82 @@ class TestShakir(unittest.TestCase):
         for caption in (f"Listen ({approved}/other).", f"Listen {approved}2", "Listen (https://example.com/other)."):
             self.assertFalse(check(caption), caption)
 
+    @staticmethod
+    def _check(caption="", batch=None, **post_fields):
+        posts = [{"platform": p, "aspect_ratio": "9:16", "caption": caption, **post_fields}
+                 for p in campaign_validator.REQUIRED_PLATFORMS]
+        return campaign_validator.validate_batch({**(batch or {}), "posts": posts})
+
+    def test_links_without_http_or_www_must_be_verified(self):
+        links = ("open.spotify.com/track/abc", "linktr.ee/niko", "youtu.be/abc", "unitedmasters.com")
+        for link in links:
+            for caption in (link, f"Listen: {link}.", f"Listen...{link}"):
+                ok, errs = self._check(caption)
+                self.assertFalse(ok, caption)
+                self.assertIn("contains a link that has not been verified", errs[0])
+        for caption in ("niko.net", "niko.ORG", "niko.fm", "Nikó.com", "youtube.com/@niko"):
+            self.assertFalse(self._check(caption)[0], caption)
+
+    def test_bare_domain_link_passes_only_on_exact_verified_match(self):
+        approved = "open.spotify.com/track/abc"
+        batch = {"streaming_link_verified": True, "verified_streaming_urls": [approved, "unitedmasters.com"]}
+        for caption in (f"Listen {approved}.", "Find it on unitedmasters.com."):
+            ok, errs = self._check(caption, batch)
+            self.assertTrue(ok, errs)
+        for caption in (f"{approved}d", "unitedmasters.com/other", "unitedmasters.com?ref=x"):
+            self.assertFalse(self._check(caption, batch)[0], caption)
+        self.assertFalse(self._check(approved, {**batch, "streaming_link_verified": False})[0])
+
+    def test_emails_and_dotted_words_are_not_links(self):
+        for caption in ("Vol.2 is in my head. Nikó.Forever", "Book: niko@unitedmasters.com.",
+                        "niko.music@example.co.uk", "niko.com@example.org", "team@www.example.com"):
+            ok, errs = self._check(caption)
+            self.assertTrue(ok, f"{caption}: {errs}")
+
+    def test_live_claims_are_caught_across_any_whitespace(self):
+        for caption in ("OUT\nNOW", "out  now", "out\tnow", "Out\u00a0now", "New song\nAVAILABLE\r\nTODAY",
+                        "pre-save\nnow", "Streaming now", "streaming\nnow"):
+            ok, errs = self._check(caption)
+            self.assertFalse(ok, repr(caption))
+            self.assertIn("unverified live/pre-save claim", errs[0])
+
+    def test_release_status_verified_must_be_boolean_true(self):
+        for value in ("false", "true", 1, None):
+            batch = {"release_status_verified": value, "streaming_link_verified": True}
+            self.assertFalse(self._check("Out now", batch)[0], repr(value))
+        ok, errs = self._check("Out now", {"release_status_verified": True, "streaming_link_verified": True})
+        self.assertTrue(ok, errs)
+
+    def test_null_caption_and_spend_are_empty_and_zero(self):
+        ok, errs = self._check(caption=None, spend_usd=None)
+        self.assertTrue(ok, errs)
+
+    def test_non_number_spend_is_an_error(self):
+        for value in ("20", "0", "", True, False, [], {}, float("nan")):
+            ok, errs = self._check(spend_usd=value)
+            self.assertFalse(ok, repr(value))
+            self.assertIn("spend_usd must be a number", errs[0])
+
+    def test_perf_analyzer_blank_totals_are_not_zero(self):
+        res = perf_analyzer.analyze_posts([{"title": "A"}, {"title": "B", "views": None, "likes": None}])
+        self.assertIsNone(res["total_views"])
+        self.assertIsNone(res["total_likes"])
+        self.assertIsNone(res["overall_like_rate_pct"])
+        res = perf_analyzer.analyze_posts([{"views": 0, "likes": 0}])
+        self.assertEqual((res["total_views"], res["total_likes"]), (0, 0))
+        self.assertIsNone(res["overall_like_rate_pct"])
+
+    def test_perf_analyzer_like_rate_uses_only_posts_with_both_numbers(self):
+        res = perf_analyzer.analyze_posts([
+            {"views": 1000, "likes": 50},
+            {"views": 9000, "likes": None},
+            {"views": None, "likes": 400},
+        ])
+        self.assertEqual((res["total_views"], res["total_likes"]), (10000, 450))
+        self.assertEqual(res["overall_like_rate_pct"], 5.0)
+        res = perf_analyzer.analyze_posts([{"views": 100}, {"likes": 7}])
+        self.assertEqual((res["total_views"], res["total_likes"]), (100, 7))
+        self.assertIsNone(res["overall_like_rate_pct"])
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
