@@ -37,6 +37,16 @@ def strip_forbidden(node, path: tuple = ()) -> tuple:
         found.extend(below)
     return (kept if isinstance(node, dict) else list(kept.values())), found
 
+def platform_record(connections, name):
+    """Resolve casing only for an unambiguous platform record."""
+    if not isinstance(connections, dict):
+        return {"status": "PERMISSION_GAP"}
+    matches = [record for key, record in connections.items() if key.casefold() == name.casefold()]
+    if len(matches) > 1:
+        return {"status": "PERMISSION_GAP"}
+    return matches[0] if matches and isinstance(matches[0], dict) else {}
+
+
 def check_accounts(state: dict | None = None) -> dict:
     # Everything below reads the stripped copy, so a credential value cannot be echoed into the report
     clean_state, forbidden_paths = strip_forbidden(state or {})
@@ -52,7 +62,7 @@ def check_accounts(state: dict | None = None) -> dict:
 
     for acct in REQUIRED_ACCOUNTS:
         name = acct["platform"]
-        rec = existing.get(name, {})
+        rec = platform_record(existing, name)
         if not isinstance(rec, dict):
             rec = {}
         status = rec.get("status")
@@ -70,7 +80,7 @@ def check_accounts(state: dict | None = None) -> dict:
             "artist_account_confirmed": rec.get("artist_account_confirmed"),
             "missing_permissions": rec.get("missing_permissions", [] if verified_artist else ["owner_auth_and_account_verification"]),
             "next_action": "Reuse approved connection" if status in {"CONNECTED_READ_ONLY", "VERIFIED"} else f"Present official connector card or open {acct['signin_url']} for Jacob to sign in",
-            "credentials_stored": name in forbidden_by_platform,
+            "credentials_stored": any(k and k.casefold() == name.casefold() for k in forbidden_by_platform),
         })
 
     return {

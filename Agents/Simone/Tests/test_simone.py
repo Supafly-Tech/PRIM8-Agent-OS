@@ -3,6 +3,7 @@
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "Tools"))
@@ -38,9 +39,10 @@ class TestSimone(unittest.TestCase):
             self.assertFalse(blocked["allowed"])
             self.assertEqual(blocked["status"], "APPROVAL_REQUIRED")
             allowed = cm.safe_rename_check(folder, "RenamedSong", owner_approved=True)
-            self.assertTrue(allowed["allowed"])
+            self.assertFalse(allowed["allowed"])  # an argument cannot authorize a rename
 
-    def test_filing_enforces_gate_g2_and_readback(self):
+    @patch("owner_gate.authorized", return_value=True)  # isolate synthetic file handling
+    def test_filing_enforces_gate_g2_and_readback(self, _synthetic_gate):
         with tempfile.TemporaryDirectory() as td:
             d = Path(td)
             src = d / "demo.wav"
@@ -68,7 +70,8 @@ class TestSimone(unittest.TestCase):
             self.assertTrue(Path(res_ok["master_dest"]).exists())
             self.assertTrue(Path(res_ok["lyrics_dest"]).exists())
 
-    def test_filing_never_replaces_different_lyrics(self):
+    @patch("owner_gate.authorized", return_value=True)  # isolate synthetic file handling
+    def test_filing_never_replaces_different_lyrics(self, _synthetic_gate):
         with tempfile.TemporaryDirectory() as td:
             d = Path(td)
             src = d / "demo.wav"

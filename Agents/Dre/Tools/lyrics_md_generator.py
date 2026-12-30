@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Create or update ONE canonical timestamped Lyrics.md with provenance and uncertainty flags."""
 import hashlib
+import os
 import json
 from datetime import datetime
 from pathlib import Path
@@ -63,6 +64,8 @@ def generate_lyrics_md(
         # "xb" never replaces an earlier backup; any error here stops before the original is touched
         with backup.open("xb") as f:
             f.write(data)
+            f.flush()
+            os.fsync(f.fileno())
     target.write_text("\n".join(md) + "\n", encoding="utf-8")
     return {
         "file": str(target),

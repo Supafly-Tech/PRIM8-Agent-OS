@@ -3,6 +3,7 @@
 import hashlib
 import json
 import os
+import re
 import shutil
 import tempfile
 import sys
@@ -10,6 +11,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import audio_qc
+import owner_gate
 
 def sha256_file(path: Path) -> str:
     h = hashlib.sha256()
@@ -18,24 +20,30 @@ def sha256_file(path: Path) -> str:
             h.update(chunk)
     return h.hexdigest()
 
-def export_official_master(candidate_wav: Path, export_dir: Path, version: str, approval: dict) -> dict:
-    if not candidate_wav.exists():
+def export_official_master(candidate_wav: Path, export_dir: Path, version: str, approval: dict, *, song_id: str | None = None) -> dict:
+    if not candidate_wav.is_file():
         return {"exported": False, "status": "FAILED", "error": "Candidate WAV missing"}
     candidate_sha = sha256_file(candidate_wav)
 
-    if approval.get("status") != "APPROVED" or approval.get("approved_by") != "Jacob":
+    if not isinstance(approval, dict) or approval.get("status") != "APPROVED" or approval.get("approved_by") != "Jacob":
         return {"exported": False, "status": "BLOCKED", "error": "Gate G2 listening approval from Jacob is required before official master export"}
     if approval.get("approved_sha256") != candidate_sha or approval.get("approved_version") != version:
         return {"exported": False, "status": "INVALIDATED", "error": "Approval does not match exact candidate version/SHA-256"}
 
-    export_dir.mkdir(parents=True, exist_ok=True)
     dest = export_dir / f"{candidate_wav.stem}_OFFICIAL_{version}.wav"
+    if (not isinstance(version, str) or not re.fullmatch(r"[A-Za-z0-9_.-]+", version)
+            or candidate_wav.suffix.lower() != ".wav" or not owner_gate.authorized(
+                approval, "G2", song_id, str(candidate_wav.resolve()), version, candidate_sha,
+                "export_master", str(dest.resolve()))):
+        return {"exported": False, "status": "BLOCKED", "error": "Authenticated exact G2 decision unavailable"}
+    export_dir.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=export_dir) as staging_dir:
         staged = Path(staging_dir) / "candidate.wav"
         shutil.copy2(candidate_wav, staged)
         if sha256_file(staged) != candidate_sha:
             return {"exported": False, "status": "INVALIDATED", "error": "Candidate changed during export"}
-        if not audio_qc.analyze_wav(staged).get("technical_pass"):
+        qc = audio_qc.analyze_wav(staged)
+        if not qc.get("technical_pass") or qc.get("sha256") != candidate_sha:
             return {"exported": False, "status": "BLOCKED", "error": "Technical QC failed or unmeasured"}
         try:
             # Publish the complete, checked file only if the name is still free.
@@ -54,4 +62,5 @@ def export_official_master(candidate_wav: Path, export_dir: Path, version: str, 
     }
 
 if __name__ == "__main__":
-    print(json.dumps({"tool": "dre_master_export_gate", "status": "ready"}))
+    print(json.dumps({"tool": "dre_master_export_gate", "status": "BLOCKED", "reason": "No authenticated G2 adapter"}))
+    sys.exit(1)

@@ -10,13 +10,23 @@ PLATFORMS = [
     ("YouTube", "https://studio.youtube.com/"),
 ]
 
+def platform_record(connections, name):
+    """Resolve casing only for an unambiguous platform record."""
+    if not isinstance(connections, dict):
+        return {"status": "PERMISSION_GAP"}
+    matches = [record for key, record in connections.items() if key.casefold() == name.casefold()]
+    if len(matches) > 1:
+        return {"status": "PERMISSION_GAP"}
+    return matches[0] if matches and isinstance(matches[0], dict) else {}
+
+
 def check_with_reuse(cos_state: dict | None = None, shakir_state: dict | None = None) -> dict:
     cos_conns = (cos_state or {}).get("connections", {})
     sh_conns = (shakir_state or {}).get("connections", {})
     results = []
     for platform, url in PLATFORMS:
-        cos_rec = cos_conns.get(platform, {})
-        if cos_rec.get("status") in {"CONNECTED_READ_ONLY", "VERIFIED"} and cos_rec.get("artist_account_confirmed") == "Nikó":
+        cos_rec = platform_record(cos_conns, platform)
+        if cos_rec.get("status") in ("CONNECTED_READ_ONLY", "VERIFIED") and cos_rec.get("artist_account_confirmed") == "Nikó":
             results.append({
                 "platform": platform,
                 "status": "REUSED_FROM_COS",
@@ -25,7 +35,7 @@ def check_with_reuse(cos_state: dict | None = None, shakir_state: dict | None = 
                 "next_action": "Use shared approved connection (read-only / draft prep)",
             })
             continue
-        sh_rec = sh_conns.get(platform, {})
+        sh_rec = platform_record(sh_conns, platform)
         status = sh_rec.get("status", "NOT_CONNECTED")
         results.append({
             "platform": platform,

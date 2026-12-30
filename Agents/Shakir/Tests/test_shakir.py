@@ -193,7 +193,10 @@ class TestShakir(unittest.TestCase):
         for value in ("false", "true", 1, None):
             batch = {"release_status_verified": value, "streaming_link_verified": True}
             self.assertFalse(self._check("Out now", batch)[0], repr(value))
-        ok, errs = self._check("Out now", {"release_status_verified": True, "streaming_link_verified": True})
+        posts = [dict(platform=p, caption="Out now", aspect_ratio="vertical")
+                 for p in campaign_validator.REQUIRED_PLATFORMS]
+        batch = dict(posts=posts, song_id="CAT-001", release_status_verified=True, streaming_link_verified=True)
+        ok, errs = campaign_validator.validate_batch(batch, verified_claims=frozenset({("CAT-001", "Out now")}))
         self.assertTrue(ok, errs)
 
     def test_null_caption_and_spend_are_empty_and_zero(self):

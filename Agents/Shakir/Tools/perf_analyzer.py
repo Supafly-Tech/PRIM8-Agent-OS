@@ -1,8 +1,24 @@
 #!/usr/bin/env python3
 """Honest social analytics analyzer — blank != zero, never fabricate missing retention."""
 import json
+import math
 
 def analyze_posts(posts: list[dict]) -> dict:
+    invalid = {"status": "INVALID", "posts_analyzed": 0}
+    if not isinstance(posts, list):
+        return invalid
+    for i, post in enumerate(posts):
+        if not isinstance(post, dict):
+            return {**invalid, "index": i}
+        for key in ("views", "likes", "avg_watch_sec", "completion_rate"):
+            value = post.get(key)
+            if value is None:
+                continue
+            if (type(value) not in (int, float) or not 0 <= value <= 2**63 - 1
+                    or not math.isfinite(value)
+                    or (key in ("views", "likes") and int(value) != value)
+                    or (key == "completion_rate" and value > 100)):
+                return {**invalid, "index": i, "field": key}
     if not posts:
         return {"status": "NO_DATA", "posts_analyzed": 0}
     all_views = []
@@ -28,7 +44,7 @@ def analyze_posts(posts: list[dict]) -> dict:
             "views": views,
             "likes": likes,
             "like_rate_pct": like_rate,
-            "retention_status": "UNAVAILABLE" if p.get("avg_watch_sec") is None else "MEASURED",
+            "retention_status": "UNAVAILABLE" if p.get("avg_watch_sec") is None or p.get("completion_rate") is None else "MEASURED",
         })
     paired_views = sum(views for views, _ in paired)
     paired_likes = sum(likes for _, likes in paired)

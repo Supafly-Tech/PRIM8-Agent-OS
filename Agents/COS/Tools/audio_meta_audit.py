@@ -1,46 +1,14 @@
 #!/usr/bin/env python3
 """COS verification tool: inspect audio file type/metadata/loudness and verify Dre's SINGLE Lyrics.md."""
 import argparse
-import hashlib
 import json
 import re
-import shutil
-import subprocess
 import sys
 from pathlib import Path
 
-sys.path.append(str(Path(__file__).resolve().parents[2] / "Dre" / "Tools"))
-from audio_qc import read_wav_properties
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from audio_qc import analyze_wav
 
-def sha256_file(path: Path) -> str:
-    h = hashlib.sha256()
-    with path.open("rb") as f:
-        for chunk in iter(lambda: f.read(65536), b""):
-            h.update(chunk)
-    return h.hexdigest()
-
-def measure_ebur128(wav_path: Path) -> dict:
-    if not shutil.which("ffmpeg"):
-        return {"measured": False, "reason": "ffmpeg not installed"}
-    cmd = ["ffmpeg", "-nostats", "-i", str(wav_path), "-af", "ebur128=peak=true", "-f", "null", "-"]
-    proc = subprocess.run(cmd, capture_output=True, text=True)
-    text = proc.stderr
-    lufs_match = re.findall(r"I:\s+(-?\d+(?:\.\d+)?)\s+LUFS", text)
-    lra_match = re.findall(r"LRA:\s+(-?\d+(?:\.\d+)?)\s+LU", text)
-    peak_match = re.findall(r"Peak:\s+(-?\d+(?:\.\d+)?)\s+dBFS", text)
-    if not lufs_match:
-        return {"measured": False, "reason": "ebur128 summary not found"}
-    lufs = float(lufs_match[-1])
-    lra = float(lra_match[-1]) if lra_match else None
-    peak = float(peak_match[-1]) if peak_match else None
-    return {
-        "measured": True,
-        "integrated_lufs": lufs,
-        "lra_lu": lra,
-        "true_peak_dbtp": peak,
-        "lufs_in_target_range": (-14.0 <= lufs <= -9.0),
-        "true_peak_pass": (peak is not None and peak <= -1.0),
-    }
 
 def verify_single_lyrics(lyrics_dir_or_file: Path, expected_song_id: str | None = None) -> dict:
     if lyrics_dir_or_file.is_file():
@@ -78,25 +46,18 @@ def verify_single_lyrics(lyrics_dir_or_file: Path, expected_song_id: str | None 
     }
 
 def audit_wav(wav_path: Path) -> dict:
-    if not wav_path.exists():
-        return {"exists": False, "error": f"{wav_path} not found"}
-    info = {
-        "exists": True,
-        "file": wav_path.name,
-        "suffix": wav_path.suffix.lower(),
-        "size_bytes": wav_path.stat().st_size,
-        "sha256": sha256_file(wav_path),
-    }
-    if wav_path.suffix.lower() == ".wav":
-        try:
-            properties = read_wav_properties(wav_path)
-            if properties is None:
-                info["wav_error"] = "not a readable WAV file"
-            else:
-                info.update(properties)
-        except Exception as exc:
-            info["wav_error"] = str(exc)
-        info["loudness"] = measure_ebur128(wav_path)
+    report = analyze_wav(wav_path)
+    info = {"exists": wav_path.is_file(), "file": wav_path.name, "suffix": wav_path.suffix.lower()}
+    if info["exists"]:
+        info["size_bytes"] = wav_path.stat().st_size
+    for field in ("sha256", "channels", "sample_rate_hz", "bit_depth", "duration_sec"):
+        if field in report:
+            info[field] = report.pop(field)
+    if not report["measured"]:
+        info["wav_error"] = report["reason"]
+    else:
+        report["lufs_in_target_range"] = report["lufs_pass"]
+    info["loudness"] = report
     return info
 
 def main():
