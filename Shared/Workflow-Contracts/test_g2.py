@@ -19,7 +19,7 @@ class TestG2(unittest.TestCase):
         self.master = self.root / "test.wav"
         pipeline.make_wav(self.master)
         self.lyrics = self.root / "Lyrics.md"
-        self.lyrics.write_text("song_id: CAT-001\nsource_version: v01\n[00:00.00] Fixture\n")
+        self.lyrics.write_text(f"song_id: CAT-001\nsource_version: v01\nsource_sha256: {cm.sha256_file(self.master)}\n[00:00.00] Fixture\n")
         self.ledger = dict(next_cat_num=1, songs={}, filed_assets=[], seen_task_ids=[])
         intake = cm.intake_song(self.ledger, "INTAKE", "Signal", self.master, self.root / "catalog")
         self.folder = Path(intake["folder"])

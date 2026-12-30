@@ -1,4 +1,5 @@
 """Offline probes using only generated signals and temporary directories."""
+import hashlib
 import json
 import shutil
 import subprocess
@@ -114,7 +115,10 @@ class SafetyTests(unittest.TestCase):
         receipt.update(action="internal_handoff", status="COMPLETE", receiver="Dre", sender="Simone",
                        deliverable="Internal report", approval=dict(required=False, status="NOT_REQUIRED"),
                        acknowledgment=dict(state="ACCEPTED", by="Dre"),
-                       output_refs=[dict(path="report", version="v1", sha256="a"*64)])
+                       source_refs=[], output_refs=[dict(path="report", version="v1", sha256="a"*64)])
+        self.assertFalse(pipeline.vh.validate_handoff(receipt)[0])  # the listed report does not exist
+        report = Path(__file__).resolve()
+        receipt["output_refs"][0].update(path=str(report), sha256=hashlib.sha256(report.read_bytes()).hexdigest())
         self.assertTrue(pipeline.vh.validate_handoff(receipt)[0])
         receipt["acknowledgment"]["by"] = "Shakir"
         self.assertFalse(pipeline.vh.validate_handoff(receipt)[0])
