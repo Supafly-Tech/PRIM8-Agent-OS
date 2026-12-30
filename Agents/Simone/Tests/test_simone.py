@@ -30,6 +30,20 @@ class TestSimone(unittest.TestCase):
             self.assertEqual(r3["status"], "DUPLICATE_DETECTED")
             self.assertEqual(r3["match"], "sha256")
 
+    def test_system_files_do_not_block_intake(self):
+        with tempfile.TemporaryDirectory() as td:
+            d = Path(td)
+            src = d / "demo.wav"
+            src.write_bytes(b"AUDIO")
+            catalog = d / "Catalog"
+            catalog.mkdir()
+            for name in (".DS_Store", "desktop.ini", "Thumbs.db"):
+                (catalog / name).write_bytes(b"x")
+            ledger = {"next_cat_num": 1, "songs": {}, "seen_task_ids": [], "filed_assets": []}
+            self.assertEqual(cm.intake_song(ledger, "T-1", "Song", src, catalog)["status"], "OK")
+            (catalog / "stray.wav").write_bytes(b"x")
+            self.assertEqual(cm.intake_song(ledger, "T-2", "Other", src, catalog)["status"], "BLOCKED")
+
     def test_rename_protection_blocks_nonempty_dir(self):
         with tempfile.TemporaryDirectory() as td:
             folder = Path(td) / "ExistingSong"
