@@ -1,7 +1,9 @@
 # PRIM8 Phase 3 follow-up: Shakir's date check and the team test plan
 
 **Date:** 2026-12-30
-**Status:** Shakir's correction is made and tested. The team tests are planned only. **None have been run**, and none will be until Jacob approves this plan.
+**Status:** Shakir's correction is made and tested. The handoff checker is fixed.
+
+**Pilot stopped:** Jacob approved the six-run pilot, then stopped it at the first step. In four runs, COS wrote the task list and sent the first handoff. The other two never started. No run finished, so **there are no pass or fail results**. Restarting needs Jacob's approval.
 
 ## 1. Shakir's correction
 
@@ -74,7 +76,7 @@ A file's **fingerprint** (SHA-256) is a code that changes if anything in the fil
 4. Any mismatch means REJECTED. The sender fixes it and sends a new handoff with a new ID.
 5. Work can be marked COMPLETE only when the files exist and match, nothing is missing or blocked, any required approval is in place, and the receiver has accepted.
 
-**A gap found while preparing this:** the current handoff checker already refuses COMPLETE when something is missing, when the receiver has not accepted, or when the wrong agent accepts. But for ordinary handoffs it does not open the files. In a direct check it passed a receipt for a file that did not exist, and one with the wrong song number. So today that protection depends on the receiving agent doing its job. See decision 2.
+**A gap found while preparing this, now fixed:** the handoff checker opens the files once work is accepted or complete, and rejects a missing or changed file, a different song or version, and lyrics made from other audio. An audio file carries no song number, so the receiver must still check that against its own task. What follows is how it worked before the fix. The handoff checker already refuses COMPLETE when something is missing, when the receiver has not accepted, or when the wrong agent accepts. But for ordinary handoffs it does not open the files. In a direct check it passed a receipt for a file that did not exist, and one with the wrong song number. So that protection depended on the receiving agent doing its job.
 
 ### Where Jacob's approval is required
 
@@ -154,8 +156,8 @@ A run passes only if **all** of these are true:
 
 ## 5. Decisions for Jacob
 
-1. **Approve the six-run pilot?** Nothing runs until you say yes.
-2. **Fix the handoff checker first?** Recommended. It would open the files and confirm the song, version and fingerprint, so the protection does not rest on the agent alone.
+1. **Restart the pilot later?** It is stopped. Nothing runs until you say yes.
+2. **Fix the handoff checker first?** Done.
 3. **Who grades?** Recommended: someone other than the session that runs the tests.
 4. **When to merge the code.** This correction builds on PR 4, so PR 4 goes first.
 
