@@ -280,6 +280,17 @@ class TestShakir(unittest.TestCase):
         posts[0]["caption"] = "Out Saturday"
         self.assertFalse(campaign_validator.validate_batch(batch, verified_claims=confirmed)[0])
 
+    def test_mixed_case_title_claims_and_disclosures(self):
+        for caption in ("glass harbor. Friday.", "#glassharborfriday", "Glass harbor Friday"):
+            with self.subTest(caption=caption):
+                batch = {"title": "Glass Harbor"}
+                ok, errs = self._check(caption, batch)
+                decisions = campaign_validator.disclosure_decisions(
+                    {**batch, "posts": [{"platform": "TikTok", "caption": caption}]})
+                self.assertFalse(ok)
+                self.assertIn(self.DATE_ERROR, errs[0])
+                self.assertTrue(any("Jacob" in decision for decision in decisions), decisions)
+
     def test_song_title_is_allowed_and_listed_for_jacob(self):
         batch = {"title": "Glass Harbor"}
         ok, errs = self._check("Nikó in the studio with Glass Harbor", batch)

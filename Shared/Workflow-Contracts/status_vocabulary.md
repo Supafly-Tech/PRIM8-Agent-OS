@@ -11,21 +11,21 @@ Completion rule: A task may only be marked `COMPLETE` after verified output **an
 
 ## Local validation and approval
 
-An accepted acknowledgment must name the receiver. Completion also needs versioned, hashed outputs, recorded checks and no open blockers or missing inputs. The validator opens every listed file once a receipt is accepted or complete. It rejects a missing, linked or changed file, a different song or version, and lyrics made from other audio. It cannot establish who sent an acknowledgment or that a remote output exists.
+An accepted acknowledgment must name the receiver. Acceptance requires at least one output. Completion also needs versioned, hashed outputs, recorded checks and no open blockers or missing inputs. File checks require an allowed root and reject listed paths that resolve outside it, missing or changed files, duplicate output paths, and a different song or version. It cannot establish who sent an acknowledgment or that a remote output exists.
 
 ### Receiving a handoff
 
 The receiver, never the sender, does this before accepting:
 
-1. Run the checker with the song and version from your own assignment, not copied from the receipt. Add `--audio-sha256` when your assignment includes it. An audio file carries no song number, so without lyrics only your assignment can catch the wrong song.
+1. Run the checker with `--allowed-root` set to the assigned test root. Take the root, song and version from your own assignment. Never copy those values from the receipt. Add `--audio-sha256` when your assignment includes it. The assigned version applies to every output. Every output WAV must match the assigned audio fingerprint, and output `Lyrics.md` must identify that WAV. A lyrics-only handoff can use its assigned source WAV.
 
    ```sh
-   python3 Shared/Workflow-Contracts/validate_handoff.py RECEIPT.json --song-id CAT-101 --version v02
+   python3 Shared/Workflow-Contracts/validate_handoff.py RECEIPT.json --allowed-root /path/to/assigned-test-root --song-id CAT-101 --version v02
    ```
 2. If it fails, record `REJECTED` with the reason and leave the work open. The sender corrects it under a new `task_id`.
 3. If it passes, record `ACCEPTED` in your own name, then run the checker again.
 
-Relative paths start at the folder you run the checker from. Receipts marked `QUEUED`, `BLOCKED`, `FAILED` or `REJECTED` may list missing files and are checked for form only unless you give an expected song, version or audio.
+Relative paths start at the folder you run the checker from. The checker requires the root for all file checks, including checks triggered by an expected value, acceptance, completion, or G2 approval. It checks resolved paths at validation time. Receipts marked `QUEUED`, `BLOCKED`, `FAILED` or `REJECTED` may list missing files and are checked for form only unless a file check is required.
 
 Use `action=internal_handoff` with `required=false`, no gate and `status=NOT_REQUIRED` only for ordinary internal transfers. Gated receipts use `required=true`, the gate and action from `owner_gate.GATES`, and an exact destination. An approved decision binds the song ID, asset path, version, SHA-256, action, destination and scope through the corresponding `approved_*` fields. For G2, Jacob gives one listening approval for one finished master and its matching lyrics. Both operations must match that same decision.
 

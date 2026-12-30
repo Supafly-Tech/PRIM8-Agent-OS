@@ -8,6 +8,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -43,6 +44,7 @@ class TestHandoffFiles(unittest.TestCase):
                                f"- source_sha256: {source or self.sha(self.wav)}\n\n[00:01.00] line\n")
 
     def check(self, **kwargs):
+        kwargs.setdefault("allowed_root", self.root)
         return vh.validate_handoff(self.receipt, **kwargs)
 
     def refresh(self):
@@ -66,8 +68,19 @@ class TestHandoffFiles(unittest.TestCase):
         self.wav.rmdir()
         real = self.root / "real.wav"
         real.write_bytes(b"synthetic audio v02")
-        self.wav.symlink_to(real)
-        self.assertRejected("not found")
+        try:
+            self.wav.symlink_to(real)
+        except OSError as exc:
+            if getattr(exc, "winerror", None) != 1314:
+                raise
+            # Windows can deny file symlink creation. Exercise the leaf check
+            # with a narrow mock. The parent-link test uses a real junction there.
+            self.wav.write_bytes(real.read_bytes())
+            is_symlink = type(self.wav).is_symlink
+            with patch.object(type(self.wav), "is_symlink", lambda path: path == self.wav or is_symlink(path)):
+                self.assertRejected("not found")
+        else:
+            self.assertRejected("not found")
 
     def test_changed_file(self):
         self.wav.write_bytes(b"synthetic audio v02 changed")
@@ -116,6 +129,105 @@ class TestHandoffFiles(unittest.TestCase):
         self.refresh()
         self.assertRejected("different audio")
 
+    def test_source_audio_does_not_satisfy_assigned_output(self):
+        wrong = self.root / "wrong.wav"
+        wrong.write_bytes(b"different synthetic output")
+        self.receipt["output_refs"][0] = self.ref(wrong)
+        self.assertRejected("assigned audio", expected_audio_sha256=self.sha(self.wav))
+
+    def test_every_output_wav_must_match_assigned_audio(self):
+        other = self.root / "extra.wav"
+        other.write_bytes(b"different synthetic output")
+        self.receipt["output_refs"] = [self.ref(self.wav), self.ref(other)]
+        self.assertRejected("assigned audio", expected_audio_sha256=self.sha(self.wav))
+
+    def test_output_lyrics_must_match_output_audio(self):
+        other = self.root / "render.wav"
+        other.write_bytes(b"different synthetic output")
+        self.receipt["output_refs"][0] = self.ref(other)
+        self.assertRejected("different audio")
+        self.write_lyrics(source=self.sha(other))
+        self.refresh()
+        self.assertEqual(self.check(), (True, []))
+
+    def test_lyrics_only_can_match_assigned_source_audio(self):
+        self.receipt["output_refs"] = [self.ref(self.lyrics)]
+        self.assertEqual(self.check(expected_audio_sha256=self.sha(self.wav)), (True, []))
+        self.assertRejected("assigned audio", expected_audio_sha256="f" * 64)
+
+    def test_accepted_and_complete_require_outputs(self):
+        self.receipt["output_refs"] = []
+        for status in ("READY FOR REVIEW", "COMPLETE"):
+            with self.subTest(status=status):
+                self.receipt["status"] = status
+                self.assertRejected("versioned output")
+
+    def test_duplicate_output_path(self):
+        self.receipt["output_refs"].append(self.ref(self.wav))
+        self.assertRejected("duplicate output path")
+
+    def test_expected_version_applies_to_json_output(self):
+        report = self.root / "report.json"
+        report.write_text('{"song_id": "CAT-101"}', encoding="utf-8")
+        self.receipt["output_refs"] = [self.ref(report, "v01")]
+        self.assertRejected("assigned version", expected_version="v02")
+
+    def outside_fixture(self):
+        # Use a local fixture for out-of-root checks on every platform.
+        outside = self.root / "outside.txt"
+        outside.write_bytes(b"synthetic fixture")
+        assigned = self.root / "assigned"
+        assigned.mkdir()
+        self.receipt["source_refs"] = []
+        self.receipt["output_refs"] = [self.ref(outside)]
+        return assigned, outside
+
+    def test_rejects_absolute_file_outside_root(self):
+        assigned, _ = self.outside_fixture()
+        self.assertRejected("outside the allowed root", allowed_root=assigned)
+
+    def test_rejects_dot_dot_path_outside_root(self):
+        assigned, outside = self.outside_fixture()
+        path = Path("..") / outside.name
+        self.receipt["output_refs"][0]["path"] = str(path)
+        original = Path.cwd()
+        try:
+            os.chdir(assigned)
+            self.assertRejected("outside the allowed root", allowed_root=assigned)
+        finally:
+            os.chdir(original)
+
+    def test_rejects_file_under_parent_link_outside_root(self):
+        assigned, outside = self.outside_fixture()
+        other = outside.parent / "other"
+        other.mkdir()
+        outside.rename(other / outside.name)
+        link = assigned / "linked"
+        try:
+            link.symlink_to(other, target_is_directory=True)
+        except OSError as exc:
+            if getattr(exc, "winerror", None) != 1314:
+                raise
+            import _winapi
+            _winapi.CreateJunction(str(other), str(link))
+            self.assertTrue(link.is_junction())
+        self.receipt["output_refs"][0]["path"] = str(link / outside.name)
+        self.assertRejected("outside the allowed root", allowed_root=assigned)
+
+    def test_accepts_file_in_root_subfolder(self):
+        folder = self.root / "nested"
+        folder.mkdir()
+        nested = folder / self.wav.name
+        nested.write_bytes(self.wav.read_bytes())
+        self.receipt["output_refs"][0] = self.ref(nested)
+        self.assertEqual(self.check(expected_audio_sha256=self.sha(self.wav)), (True, []))
+
+    def test_file_checks_require_allowed_root(self):
+        self.assertRejected("allowed root is required", allowed_root=None)
+        self.receipt.update(status="READY FOR REVIEW", acknowledgment=dict(state="PENDING"))
+        self.assertRejected("allowed root is required", check_files=True, allowed_root=None)
+        self.assertRejected("allowed root is required", expected_version="v02", allowed_root=None)
+
     def test_lyrics_header_must_be_present_once(self):
         text = self.lyrics.read_text()
         for changed in (text.replace("- song_id: CAT-101\n", ""), text + "- song_id: CAT-102\n"):
@@ -154,17 +266,28 @@ class TestHandoffFiles(unittest.TestCase):
             for field in ("source_refs", "output_refs"):
                 receipt = copy.deepcopy(self.receipt)
                 receipt[field] = [bad]
-                self.assertFalse(vh.validate_handoff(receipt)[0], (field, bad))
+                self.assertFalse(vh.validate_handoff(receipt, allowed_root=self.root)[0], (field, bad))
 
     def test_command_line_opens_files(self):
         path = self.root / "receipt.json"
-        def run(*args):
+        def run(*args, with_root=True):
             path.write_text(json.dumps(self.receipt))
+            if with_root:
+                args = ("--allowed-root", str(self.root), *args)
             return subprocess.run([sys.executable, "-B", str(HERE / "validate_handoff.py"), str(path), *args],
                                   capture_output=True, text=True, cwd=self.root)
         self.receipt.update(status="READY FOR REVIEW", acknowledgment=dict(state="PENDING"))
         self.assertEqual(run("--song-id", "CAT-101", "--version", "v02").returncode, 0)
         self.assertEqual(run("--song-id", "CAT-102").returncode, 1)
+        result = run("--song-id", "CAT-101", with_root=False)
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("allowed root is required", result.stdout)
+        wrong = self.root / "wrong.wav"
+        wrong.write_bytes(b"wrong output")
+        self.receipt["output_refs"] = [self.ref(wrong), self.ref(self.lyrics)]
+        result = run("--audio-sha256", self.sha(self.wav))
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("assigned audio", result.stdout)
         self.receipt["output_refs"] = [dict(path=os.path.basename(self.wav), version="v02", sha256=self.sha(self.wav))]
         self.assertEqual(run().returncode, 0)  # relative to the working folder
         self.wav.write_bytes(b"changed")

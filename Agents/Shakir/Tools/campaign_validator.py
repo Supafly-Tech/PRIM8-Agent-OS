@@ -102,11 +102,11 @@ def texts_to_check(post) -> list[str]:
     return texts
 
 def title_pattern(title):
-    """The song title as written or in capitals, with any spacing, so #GlassHarbor matches too."""
+    """Match the song title regardless of case, including forms like #GlassHarbor."""
     words = re.findall(r"\w+", title) if isinstance(title, str) else []
     if not words:
         return None
-    return "(?:" + "|".join(r"\W{0,9}".join(map(re.escape, form)) for form in (words, [w.upper() for w in words])) + ")"
+    return "(?i:" + r"\W{0,9}".join(map(re.escape, words)) + ")"
 
 def has_release_date_claim(text: str, title=None) -> bool:
     text = unicodedata.normalize("NFKC", text).replace("_", " ")

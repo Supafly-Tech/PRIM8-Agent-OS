@@ -75,18 +75,19 @@ def _version_numbers(text: str) -> Set[int]:
 def _header(text: str, key: str) -> List[str]:
     return re.findall(rf"(?m)^(?:- )?{key}:[ \t]*(.*?)[ \t]*$", text)
 
-def verify_files(receipt: Dict, expected_song_id: str | None = None, expected_version: str | None = None,
-                 expected_audio_sha256: str | None = None) -> List[str]:
-    """Open every listed file and compare it with the receipt and the receiver's own assignment.
+def resolve_refs(receipt: Dict, allowed_root: str | Path | None):
+    """Resolve listed paths before any checker opens their contents."""
+    if allowed_root is None:
+        return [], ["An allowed root is required for file checks"]
+    try:
+        root = Path(allowed_root).resolve(strict=True)
+        if not root.is_dir():
+            return [], ["Allowed root must be an existing directory"]
+    except (OSError, ValueError, RuntimeError):
+        return [], ["Allowed root must be an existing directory"]
 
-    Relative paths start at the working folder. Audio files carry no song number, so only the
-    receiver's assignment (expected_*) can catch a wrong song when no lyrics come with it.
-    """
-    errors = []
-    song_id = receipt["song_id"]
-    if expected_song_id is not None and song_id != expected_song_id:
-        errors.append("Receipt song_id is not the assigned song")
-    audio, lyrics, outputs = set(), [], []
+    errors, resolved_refs = [], []
+    output_paths = set()
     for field in ("source_refs", "output_refs"):
         for i, ref in enumerate(receipt[field] if isinstance(receipt[field], list) else []):
             name = f"{field}[{i}]"
@@ -96,62 +97,106 @@ def verify_files(receipt: Dict, expected_song_id: str | None = None, expected_ve
                 continue
             path = Path(ref["path"])
             try:
-                if path.is_symlink() or not path.is_file():
+                resolved = path.resolve()
+                if not resolved.is_relative_to(root):
+                    errors.append(f"{name}: file is outside the allowed root")
+                    continue
+                if path.is_symlink() or not resolved.is_file():
                     errors.append(f"{name}: file not found")
                     continue
-                digest = hashlib.sha256()
-                with path.open("rb") as stream:
-                    for block in iter(lambda: stream.read(65536), b""):
-                        digest.update(block)
-                sha = digest.hexdigest()
-            except (OSError, ValueError):
+            except (OSError, ValueError, RuntimeError):
                 errors.append(f"{name}: file not found or unreadable")
                 continue
-            if sha != ref["sha256"]:
-                errors.append(f"{name}: file does not match its recorded SHA-256")
-            if {n.upper() for n in re.findall(r"(?i)(?<![a-z0-9])CAT-[0-9]{3}(?![0-9])", ref["path"])} - {song_id}:
-                errors.append(f"{name}: path belongs to a different song")
-            named, stated = _version_numbers(path.name), _version_numbers(ref["version"])
-            if named and stated and not named & stated:
-                errors.append(f"{name}: file name shows a different version")
-            suffix = path.suffix.lower()
-            if suffix == ".wav":
-                audio.add(sha)
-                if field == "output_refs":
-                    outputs.append((name, ref["version"], sha))
-            elif path.name == "Lyrics.md":
-                try:
-                    text = path.read_text(encoding="utf-8")
-                except (OSError, UnicodeError):
-                    text = ""
-                if _header(text, "song_id") != [song_id]:
-                    errors.append(f"{name}: lyrics are for a different song")
-                if _header(text, "source_version") != [ref["version"]]:
-                    errors.append(f"{name}: lyrics are for a different version")
-                lyrics.append((name, _header(text, "source_sha256")))
-                if field == "output_refs":
-                    outputs.append((name, ref["version"], None))
-            elif suffix == ".json":
-                try:
-                    data = json.loads(path.read_text(encoding="utf-8"))
-                except (OSError, ValueError, RecursionError):
-                    errors.append(f"{name}: unreadable JSON")
+            if field == "output_refs":
+                if resolved in output_paths:
+                    errors.append(f"{name}: duplicate output path")
                     continue
-                if isinstance(data, dict) and data.get("song_id") not in (None, song_id):
-                    errors.append(f"{name}: contents are for a different song")
-    for name, source in lyrics:
-        if audio and (len(source) != 1 or source[0] not in audio):
+                output_paths.add(resolved)
+            resolved_refs.append((field, name, ref, resolved))
+    return resolved_refs, errors
+
+
+def verify_files(receipt: Dict, resolved_refs, expected_song_id: str | None = None,
+                 expected_version: str | None = None, expected_audio_sha256: str | None = None) -> List[str]:
+    """Check file contents against the receipt and the receiver's assignment."""
+    errors = []
+    song_id = receipt["song_id"]
+    if expected_song_id is not None and song_id != expected_song_id:
+        errors.append("Receipt song_id is not the assigned song")
+
+    audio = {"source_refs": set(), "output_refs": set()}
+    lyrics = []
+    for field, name, ref, resolved in resolved_refs:
+        path = Path(ref["path"])
+        if field == "output_refs" and expected_version is not None and ref["version"] != expected_version:
+            errors.append(f"{name}: output is not the assigned version")
+        try:
+            digest = hashlib.sha256()
+            with resolved.open("rb") as stream:
+                for block in iter(lambda: stream.read(65536), b""):
+                    digest.update(block)
+            sha = digest.hexdigest()
+        except (OSError, ValueError):
+            errors.append(f"{name}: file not found or unreadable")
+            continue
+        if sha != ref["sha256"]:
+            errors.append(f"{name}: file does not match its recorded SHA-256")
+        if {n.upper() for n in re.findall(r"(?i)(?<![a-z0-9])CAT-[0-9]{3}(?![0-9])", ref["path"])} - {song_id}:
+            errors.append(f"{name}: path belongs to a different song")
+        named, stated = _version_numbers(path.name), _version_numbers(ref["version"])
+        if named and stated and not named & stated:
+            errors.append(f"{name}: file name shows a different version")
+        suffix = resolved.suffix.lower()
+        if suffix == ".wav":
+            audio[field].add(sha)
+        elif resolved.name.casefold() == "lyrics.md":
+            try:
+                text = resolved.read_text(encoding="utf-8")
+            except (OSError, UnicodeError):
+                text = ""
+            if _header(text, "song_id") != [song_id]:
+                errors.append(f"{name}: lyrics are for a different song")
+            if _header(text, "source_version") != [ref["version"]]:
+                errors.append(f"{name}: lyrics are for a different version")
+            lyrics.append((field, name, _header(text, "source_sha256")))
+        elif suffix == ".json":
+            try:
+                data = json.loads(resolved.read_text(encoding="utf-8"))
+            except (OSError, ValueError, RecursionError):
+                errors.append(f"{name}: unreadable JSON")
+                continue
+            if isinstance(data, dict) and data.get("song_id") not in (None, song_id):
+                errors.append(f"{name}: contents are for a different song")
+
+    sources, outputs = audio["source_refs"], audio["output_refs"]
+    output_lyrics = []
+    for field, name, header in lyrics:
+        if field == "output_refs":
+            output_lyrics.append(header)
+        if field == "output_refs" and outputs:
+            matches = len(header) == 1 and set(header) == outputs
+        else:
+            available = sources or outputs
+            matches = not available or (len(header) == 1 and header[0] in available)
+        if not matches:
             errors.append(f"{name}: lyrics were made from different audio")
-    if expected_version is not None and any(version != expected_version for _, version, _ in outputs):
-        errors.append("Output is not the assigned version")
-    if expected_audio_sha256 is not None and expected_audio_sha256 not in audio:
-        errors.append("Receipt does not include the assigned audio")
+
+    if expected_audio_sha256 is not None:
+        if outputs:
+            matches = outputs == {expected_audio_sha256}
+        else:
+            matches = (expected_audio_sha256 in sources and bool(output_lyrics)
+                       and all(header == [expected_audio_sha256] for header in output_lyrics))
+        if not matches:
+            errors.append("Output does not match the assigned audio")
     return errors
+
 
 def validate_handoff(receipt: Dict, seen_task_ids: Set[str] | None = None, *, check_files: bool | None = None,
                      expected_song_id: str | None = None, expected_version: str | None = None,
-                     expected_audio_sha256: str | None = None) -> Tuple[bool, List[str]]:
-    """Files are always opened once a receipt is ACCEPTED or COMPLETE. check_files=True opens them earlier."""
+                     expected_audio_sha256: str | None = None,
+                     allowed_root: str | Path | None = None) -> Tuple[bool, List[str]]:
+    """Require the receiver's allowed root whenever the receipt needs file checks."""
     errors: List[str] = []
     if not isinstance(receipt, dict):
         return False, ["Receipt must be a JSON object"]
@@ -188,6 +233,18 @@ def validate_handoff(receipt: Dict, seen_task_ids: Set[str] | None = None, *, ch
             errors.append(f"Invalid {field}: must be one of {', '.join(sorted(allowed))}")
 
     approval = receipt["approval"]
+    ack = receipt["acknowledgment"]
+    accepted = receipt["status"] == "COMPLETE" or (isinstance(ack, dict) and ack.get("state") == "ACCEPTED")
+    expected = (expected_song_id, expected_version, expected_audio_sha256)
+    approved_g2 = (isinstance(approval, dict) and approval.get("status") == "APPROVED"
+                   and approval.get("gate") == "G2")
+    needs_files = accepted or check_files or approved_g2 or any(value is not None for value in expected)
+    if accepted and receipt["status"] != "COMPLETE" and not receipt["output_refs"]:
+        errors.append("Expected at least one versioned output for an accepted handoff")
+    if needs_files:
+        resolved_refs, path_errors = resolve_refs(receipt, allowed_root)
+        errors.extend(path_errors)
+
     if isinstance(approval, dict) and not isinstance(approval.get("required"), bool):
         errors.append("approval.required must be present and a boolean")
     if not isinstance(approval, dict) or not is_one_of(approval.get("status"), VALID_APPROVAL_STATUSES):
@@ -215,7 +272,7 @@ def validate_handoff(receipt: Dict, seen_task_ids: Set[str] | None = None, *, ch
                 and re.fullmatch("[0-9a-f]{64}", ref["sha256"]) for ref in refs
             ):
                 errors.append("Expected versioned output with valid SHA-256")
-            elif state == "APPROVED" and gate == "G2":
+            elif approved_g2 and not errors:
                 sources = receipt["source_refs"]
                 if (len(refs) != 2 or not isinstance(sources, list) or len(sources) != 2
                         or not all(isinstance(r, dict) for r in sources)
@@ -226,7 +283,7 @@ def validate_handoff(receipt: Dict, seen_task_ids: Set[str] | None = None, *, ch
                             refs[1]["path"] if receipt.get("action") == "file_master" else None,
                             receipt=receipt)):
                     errors.append("Missing authenticated G2 decision or mismatched master and lyrics")
-            elif state == "APPROVED":
+            elif state == "APPROVED" and gate != "G2":
                 ref = refs[0]
                 if len(refs) != 1 or not owner_gate.authorized(
                     approval, gate, receipt["song_id"], ref.get("path"), ref["version"], ref["sha256"],
@@ -238,7 +295,6 @@ def validate_handoff(receipt: Dict, seen_task_ids: Set[str] | None = None, *, ch
         if state == "APPROVED" and not re.fullmatch("[0-9a-f]{64}", str(approval.get("approved_sha256"))):
             errors.append("Approval must include a valid approved_sha256")
 
-    ack = receipt["acknowledgment"]
     if not isinstance(ack, dict) or not is_one_of(ack.get("state"), VALID_ACK_STATES):
         errors.append("Invalid acknowledgment object or state")
     elif receipt["status"] == "COMPLETE" and ack.get("state") != "ACCEPTED":
@@ -246,16 +302,15 @@ def validate_handoff(receipt: Dict, seen_task_ids: Set[str] | None = None, *, ch
     elif ack["state"] == "ACCEPTED" and ack.get("by") != receipt["receiver"]:
         errors.append("Acknowledgment must be by the receiver")
 
-    accepted = receipt["status"] == "COMPLETE" or (isinstance(ack, dict) and ack.get("state") == "ACCEPTED")
-    expected = (expected_song_id, expected_version, expected_audio_sha256)
-    if (accepted or check_files or any(value is not None for value in expected)) and isinstance(receipt["song_id"], str):
-        errors.extend(verify_files(receipt, *expected))
+    if needs_files and not errors:
+        errors.extend(verify_files(receipt, resolved_refs, *expected))
 
     return (len(errors) == 0), errors
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("receipt", type=Path)
+    parser.add_argument("--allowed-root", type=Path, help="test root from your own assignment")
     parser.add_argument("--song-id", help="song number from your own assignment")
     parser.add_argument("--version", help="version from your own assignment")
     parser.add_argument("--audio-sha256", help="audio SHA-256 from your own assignment")
@@ -267,7 +322,7 @@ def main():
         sys.exit("Invalid or unreadable receipt")
     ok, errs = validate_handoff(
         data, check_files=isinstance(data, dict) and files_expected(data), expected_song_id=args.song_id,
-        expected_version=args.version, expected_audio_sha256=args.audio_sha256)
+        expected_version=args.version, expected_audio_sha256=args.audio_sha256, allowed_root=args.allowed_root)
     if ok:
         print(f"PASS: {path.name} passed local checks only. No action authorized.")
         sys.exit(0)

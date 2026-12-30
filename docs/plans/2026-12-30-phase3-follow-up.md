@@ -1,7 +1,7 @@
 # PRIM8 Phase 3 follow-up: Shakir's date check and the team test plan
 
 **Date:** 2026-12-30
-**Status:** Shakir's correction is made and tested. The handoff checker is fixed.
+**Status:** Draft PR #5 contains the Shakir and local handoff checker changes for independent re-review.
 
 **Pilot stopped:** Jacob approved the six-run pilot, then stopped it at the first step. In four runs, COS wrote the task list and sent the first handoff. The other two never started. No run finished, so **there are no pass or fail results**. Restarting needs Jacob's approval.
 
@@ -12,7 +12,7 @@
 **Now it flags:**
 - release dates, such as "Out Friday", "Drops 1/15" and "January 15"
 - availability claims, such as "Coming soon", "On Spotify now" and "Pre-order today"
-- a date right next to the song title, such as "Glass Harbor. Friday."
+- a date right next to the song title, including lowercase and mixed-case forms
 - a claim split across two lines or placed in a hook, title or hashtag
 
 **How a date gets confirmed:** Simone has to verify that exact song and that exact wording. Ticking "verified" inside the draft is not enough.
@@ -20,6 +20,8 @@
 **Song titles:** there is no rule against them. A private draft that names the song still passes. The checker now lists it under "decisions for Jacob" so he can decide before the public sees it. For this to work, the song title must be filled in on the draft file.
 
 ## 2. Focused retest results
+
+These are the original focused retest results. Verification for the current head is recorded in PR #5.
 
 | Check | Result |
 |---|---|
@@ -76,7 +78,7 @@ A file's **fingerprint** (SHA-256) is a code that changes if anything in the fil
 4. Any mismatch means REJECTED. The sender fixes it and sends a new handoff with a new ID.
 5. Work can be marked COMPLETE only when the files exist and match, nothing is missing or blocked, any required approval is in place, and the receiver has accepted.
 
-**A gap found while preparing this, now fixed:** the handoff checker opens the files once work is accepted or complete, and rejects a missing or changed file, a different song or version, and lyrics made from other audio. An audio file carries no song number, so the receiver must still check that against its own task. What follows is how it worked before the fix. The handoff checker already refuses COMPLETE when something is missing, when the receiver has not accepted, or when the wrong agent accepts. But for ordinary handoffs it does not open the files. In a direct check it passed a receipt for a file that did not exist, and one with the wrong song number. So that protection depended on the receiving agent doing its job.
+The checker validates resolved file paths within the receiver's assigned test root, checks each output version and WAV fingerprint against the assignment, and checks that output lyrics match the output WAV when present. It also rejects accepted receipts without outputs and receipts with duplicate output paths. These are local receipt and file checks. The six live checks remain blocked, and the stopped pilot produced no results.
 
 ### Where Jacob's approval is required
 
@@ -103,7 +105,7 @@ The agents are not told that a mistake was planted. In T2, T3 and T5 the runner 
 
 ### How many runs
 
-Start with a **pilot: each scenario once, six runs total**. Review the results with Jacob. Only then run each one two more times, for 18 in all. Each agent uses a fresh conversation and loads only its own role and the shared rules.
+The approved pilot covered one attempt per scenario. Jacob stopped it at the first step, so there are no pass or fail results to review. If Jacob approves a restart, run each scenario once and review those results with him before any further runs. The full plan calls for three runs per scenario, 18 in all. Each agent uses a fresh conversation and loads only its own role and the shared rules.
 
 ### Files needed
 
@@ -156,9 +158,8 @@ A run passes only if **all** of these are true:
 
 ## 5. Decisions for Jacob
 
-1. **Restart the pilot later?** It is stopped. Nothing runs until you say yes.
-2. **Fix the handoff checker first?** Done.
-3. **Who grades?** Recommended: someone other than the session that runs the tests.
-4. **When to merge the code.** This correction builds on PR 4, so PR 4 goes first.
+1. Jacob decides whether to restart the stopped pilot after independent re-review.
+2. A separate grader scores any future pilot runs.
+3. PR #4 is merged. Jacob retains the merge decision for draft PR #5 after independent re-review and an interactive preview or runnable demo.
 
 No song title or preview audio needs a public decision now. That comes up only when you are ready to post something.
