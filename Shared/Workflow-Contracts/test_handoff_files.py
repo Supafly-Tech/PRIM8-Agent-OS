@@ -27,7 +27,7 @@ class TestHandoffFiles(unittest.TestCase):
         self.write_lyrics()
         self.receipt = dict(
             task_id="T-1", song_id="CAT-101", sender="Dre", receiver="Simone", status="COMPLETE",
-            timestamp="2026-12-30T12:00:00-08:00", timezone="America/Los_Angeles",
+            timestamp="2026-12-28T12:00:00-08:00", timezone="America/Los_Angeles",
             source_refs=[self.ref(self.wav)], output_refs=[self.ref(self.wav), self.ref(self.lyrics)],
             checks_performed=["hashes recomputed"], next_step="File", deliverable="Pair", missing_inputs=[],
             blockers=[], action="internal_handoff", approval=dict(required=False, gate=None, status="NOT_REQUIRED"),

@@ -6,7 +6,7 @@
 1. Read `Shared/Governance/OPERATING_POLICY.md` and `Shared/Governance/OWNER_APPROVAL_GATES.md`.
 2. Identify which agent role you are running (`COS`, `Simone`, `Dre`, or `Shakir`).
 3. Load ONLY that agent's `AGENTS.md` and follow its knowledge-routing table.
-4. Before executing any handoff or writing receipts, validate against `Shared/Workflow-Contracts/handoff_schema.json` using `python3 Shared/Workflow-Contracts/validate_handoff.py`.
+4. Before executing any handoff or writing receipts, validate against `Shared/Workflow-Contracts/handoff_schema.json` using `python3 Shared/Workflow-Contracts/validate_handoff.py`. Follow its [receiving instructions](Shared/Workflow-Contracts/status_vocabulary.md#receiving-a-handoff): times come from the computer clock, and check records from the checker's `--report`, never typed.
 5. Never claim an external tool, live account, database write, listening review, or test succeeded without verified runtime evidence.
 
 ## Active Four-Agent Core (This Package)

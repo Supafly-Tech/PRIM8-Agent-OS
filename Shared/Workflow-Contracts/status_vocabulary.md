@@ -20,14 +20,21 @@ The receiver, never the sender, does this before accepting:
 1. Run the checker with `--allowed-root` set to the assigned test root. Take the root, song and version from your own assignment. Never copy those values from the receipt. Add `--audio-sha256` when your assignment includes it. The assigned version applies to every output. Every output WAV must match the assigned audio fingerprint, and output `Lyrics.md` must identify that WAV. A lyrics-only handoff can use its assigned source WAV.
 
    ```sh
-   python3 Shared/Workflow-Contracts/validate_handoff.py RECEIPT.json --allowed-root /path/to/assigned-test-root --song-id CAT-101 --version v02
+   python3 Shared/Workflow-Contracts/validate_handoff.py RECEIPT.json --allowed-root /path/to/assigned-test-root --song-id CAT-101 --version v02 --report checks/RECEIVER_TASK-ID.json
    ```
+
+   `--report` saves your check record from what the checker computed on this run, including each file's recorded and computed fingerprint. Keep that file as your record. Never type a result, fingerprint match or check time yourself, and never write a helper that stores a fixed PASS. An existing record is not overwritten, so use a new name for each run. Use the same option for your run after accepting.
 2. If it fails, record `REJECTED` with the reason and leave the work open. The sender corrects it under a new `task_id`.
 3. If it passes, record `ACCEPTED` in your own name, then run the checker again.
 
 Relative paths start at the folder you run the checker from. The checker requires the root for all file checks, including checks triggered by an expected value, acceptance, completion, or G2 approval. It checks resolved paths at validation time. Receipts marked `QUEUED`, `BLOCKED`, `FAILED` or `REJECTED` may list missing files and are checked for form only unless a file check is required.
 
 Use `action=internal_handoff` with `required=false`, no gate and `status=NOT_REQUIRED` only for ordinary internal transfers. Gated receipts use `required=true`, the gate and action from `owner_gate.GATES`, and an exact destination. An approved decision binds the song ID, asset path, version, SHA-256, action, destination and scope through the corresponding `approved_*` fields. For G2, Jacob gives one listening approval for one finished master and its matching lyrics. Both operations must match that same decision.
+
+### Times and public lists
+
+- Read every `timestamp` from the computer clock when you write it. Never type or estimate one. The checker rejects a time more than five seconds ahead of the clock.
+- A Shakir handoff at Gate `G3` must save `public_disclosures`: a list with one plain line for each thing that would become public, such as the song title, preview audio or cover art. Include every `decisions_for_jacob` line from `campaign_validator.py`. Saying it only in a chat message does not count.
 
 ### G2 receipt fields
 

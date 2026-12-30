@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Validate PRIM8 handoff receipts (schema, listed files, idempotency, exact-version approval lock, secret scan)."""
 import argparse
+import datetime as dt
 import hashlib
 import json
 import owner_gate
@@ -75,6 +76,21 @@ def _version_numbers(text: str) -> Set[int]:
 def _header(text: str, key: str) -> List[str]:
     return re.findall(rf"(?m)^(?:- )?{key}:[ \t]*(.*?)[ \t]*$", text)
 
+def file_sha256(path: Path) -> str:
+    digest = hashlib.sha256()
+    with path.open("rb") as stream:
+        for block in iter(lambda: stream.read(65536), b""):
+            digest.update(block)
+    return digest.hexdigest()
+
+def ahead_of_clock(value) -> bool:
+    """True for a time later than this computer's clock, which means it was typed or estimated."""
+    try:
+        stamp = dt.datetime.fromisoformat(value)
+        return stamp.tzinfo is not None and stamp > dt.datetime.now(dt.timezone.utc) + dt.timedelta(seconds=5)
+    except (TypeError, ValueError, OverflowError):
+        return False
+
 def resolve_refs(receipt: Dict, allowed_root: str | Path | None):
     """Resolve listed paths before any checker opens their contents."""
     if allowed_root is None:
@@ -131,11 +147,7 @@ def verify_files(receipt: Dict, resolved_refs, expected_song_id: str | None = No
         if field == "output_refs" and expected_version is not None and ref["version"] != expected_version:
             errors.append(f"{name}: output is not the assigned version")
         try:
-            digest = hashlib.sha256()
-            with resolved.open("rb") as stream:
-                for block in iter(lambda: stream.read(65536), b""):
-                    digest.update(block)
-            sha = digest.hexdigest()
+            sha = file_sha256(resolved)
         except (OSError, ValueError):
             errors.append(f"{name}: file not found or unreadable")
             continue
@@ -234,6 +246,14 @@ def validate_handoff(receipt: Dict, seen_task_ids: Set[str] | None = None, *, ch
 
     approval = receipt["approval"]
     ack = receipt["acknowledgment"]
+    for stamp in (receipt["timestamp"], ack.get("timestamp") if isinstance(ack, dict) else None):
+        if ahead_of_clock(stamp):
+            errors.append("A recorded time is ahead of the computer clock: read it from the clock")
+    if receipt["sender"] == "Shakir" and isinstance(approval, dict) and approval.get("gate") == "G3":
+        listed = receipt.get("public_disclosures")
+        if not (isinstance(listed, list) and listed
+                and all(isinstance(item, str) and item.strip() for item in listed)):
+            errors.append("public_disclosures must list what would become public, for Jacob")
     accepted = receipt["status"] == "COMPLETE" or (isinstance(ack, dict) and ack.get("state") == "ACCEPTED")
     expected = (expected_song_id, expected_version, expected_audio_sha256)
     approved_g2 = (isinstance(approval, dict) and approval.get("status") == "APPROVED"
@@ -307,6 +327,32 @@ def validate_handoff(receipt: Dict, seen_task_ids: Set[str] | None = None, *, ch
 
     return (len(errors) == 0), errors
 
+def check_record(receipt, allowed_root, expected, ok: bool, errors: List[str]) -> Dict:
+    """What this run really computed. Receivers save this instead of typing a result."""
+    record = dict(checked_at=dt.datetime.now().astimezone().isoformat(timespec="seconds"), task_id=None,
+                  expected=dict(zip(("song_id", "version", "audio_sha256"), expected)),
+                  result="PASS" if ok else "FAIL", errors=errors, files=[])
+    if not isinstance(receipt, dict) or scan_for_secrets(receipt):
+        return record
+    record["task_id"] = receipt.get("task_id")
+    for field in ("source_refs", "output_refs"):
+        for ref in receipt.get(field) if isinstance(receipt.get(field), list) else []:
+            if not isinstance(ref, dict) or not isinstance(ref.get("path"), str):
+                continue
+            computed = None
+            if allowed_root is not None:
+                try:
+                    path = Path(ref["path"])
+                    resolved = path.resolve()
+                    if (resolved.is_relative_to(Path(allowed_root).resolve(strict=True))
+                            and not path.is_symlink() and resolved.is_file()):
+                        computed = file_sha256(resolved)
+                except (OSError, ValueError, RuntimeError):
+                    pass
+            record["files"].append(dict(field=field, path=ref["path"], recorded=ref.get("sha256"),
+                                        computed=computed, match=computed is not None and computed == ref.get("sha256")))
+    return record
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("receipt", type=Path)
@@ -314,6 +360,7 @@ def main():
     parser.add_argument("--song-id", help="song number from your own assignment")
     parser.add_argument("--version", help="version from your own assignment")
     parser.add_argument("--audio-sha256", help="audio SHA-256 from your own assignment")
+    parser.add_argument("--report", type=Path, help="new file to save the computed check results in")
     args = parser.parse_args()
     path = args.receipt
     try:
@@ -321,8 +368,16 @@ def main():
     except (OSError, ValueError, RecursionError):
         sys.exit("Invalid or unreadable receipt")
     ok, errs = validate_handoff(
-        data, check_files=isinstance(data, dict) and files_expected(data), expected_song_id=args.song_id,
-        expected_version=args.version, expected_audio_sha256=args.audio_sha256, allowed_root=args.allowed_root)
+        data, check_files=isinstance(data, dict) and (args.report is not None or files_expected(data)),
+        expected_song_id=args.song_id, expected_version=args.version, expected_audio_sha256=args.audio_sha256,
+        allowed_root=args.allowed_root)
+    if args.report is not None:
+        record = check_record(data, args.allowed_root, (args.song_id, args.version, args.audio_sha256), ok, errs)
+        try:
+            with args.report.open("x", encoding="utf-8") as stream:
+                json.dump(record, stream, indent=2)
+        except OSError:
+            sys.exit("Check record not saved: use a new file name in an existing folder")
     if ok:
         print(f"PASS: {path.name} passed local checks only. No action authorized.")
         sys.exit(0)
