@@ -3,4 +3,4 @@
 ## Active Blockers
 ## Visibility Gaps
 ## Decisions Waiting on Jacob
-## Governance Check (No Hit Scoring, No External Actions)
+## Governance Check (No Hit Scoring, External Actions: NOT CHECKED)

@@ -85,5 +85,62 @@ class TestSimone(unittest.TestCase):
             self.assertEqual(cm.file_approved_outputs(ledger, "CAT-001", master, lyr, approval)["status"], "BLOCKED")
             self.assertIn("first", Path(first["lyrics_dest"]).read_text(encoding="utf-8"))
 
+    def intake_titles(self, *titles):
+        """Intake each title with its own audio bytes, so only the title can match."""
+        with tempfile.TemporaryDirectory() as td:
+            d = Path(td)
+            ledger = {"next_cat_num": 1, "songs": {}, "seen_task_ids": [], "filed_assets": []}
+            results = []
+            for i, title in enumerate(titles):
+                src = d / f"src_{i}.wav"
+                src.write_bytes(f"AUDIO_{i}".encode())
+                results.append(cm.intake_song(ledger, f"T-{i}", title, src, d / "Catalog"))
+            return results
+
+    def test_intake_skips_retired_ids(self):
+        results = self.intake_titles(*[f"Song {n}" for n in range(1, 13)])
+        self.assertEqual(
+            [r["song_id"] for r in results],
+            [f"CAT-{n:03d}" for n in (1, 2, 3, 4, 5, 6, 8, 9, 10, 11, 13, 14)],
+        )
+
+    def test_symbol_only_titles_are_not_duplicates(self):
+        # The last two differ only by the symbol before an invisible emoji variation selector.
+        results = self.intake_titles("???", "$$$", "\u2764\ufe0f", "\u26a0\ufe0f")
+        self.assertEqual([r["status"] for r in results], ["OK"] * 4)
+
+    def test_different_non_latin_titles_are_not_duplicates(self):
+        # The last two differ only by a combining vowel sign.
+        results = self.intake_titles("Ночь", "День", "東京", "大阪", "की", "कि")
+        self.assertEqual([r["status"] for r in results], ["OK"] * 6)
+
+    def test_same_title_variants_are_still_duplicates(self):
+        for first, again in [
+            ("Nikó Flow", "nikó-flow"),
+            ("Nikó Flow", "  NIKÓ   FLOW!! "),
+            ("Nikó Flow", "Niko\u0301 Flow"),  # decomposed accent
+            ("Ночь Город", "ночь-город"),
+            ("Love", "love \u2764\ufe0f"),
+            ("???", " ? ? ? "),
+        ]:
+            with self.subTest(first=first, again=again):
+                result = self.intake_titles(first, again)[1]
+                self.assertEqual(result["status"], "DUPLICATE_DETECTED")
+                self.assertEqual(result["match"], "title")
+
+    def test_intake_never_replaces_a_record_when_counter_is_stale(self):
+        with tempfile.TemporaryDirectory() as td:
+            d = Path(td)
+            old = {"song_id": "CAT-006", "title": "Old Song", "source_sha256": "0" * 64}
+            ledger = {"next_cat_num": 6, "songs": {"CAT-006": dict(old)}, "seen_task_ids": [], "filed_assets": []}
+            src = d / "new.wav"
+            src.write_bytes(b"NEW_AUDIO")
+
+            result = cm.intake_song(ledger, "T-1", "New Song", src, d / "Catalog")
+
+            self.assertEqual(ledger["songs"]["CAT-006"], old)
+            self.assertEqual(result["song_id"], "CAT-008")  # 006 is taken, 007 is retired
+            self.assertEqual(ledger["next_cat_num"], 9)
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

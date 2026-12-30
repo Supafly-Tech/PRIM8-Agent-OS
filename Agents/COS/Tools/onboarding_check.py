@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Inspect COS onboarding state for Nikó's 6 accounts without requesting or storing credentials."""
 import json
+import re
 import sys
 from pathlib import Path
 
@@ -13,21 +14,50 @@ REQUIRED_ACCOUNTS = [
     {"platform": "YouTube", "owner": "COS", "shared_with": ["Shakir"], "required_scope": "read_only_analytics_and_drafts", "signin_url": "https://studio.youtube.com/"},
 ]
 
-FORBIDDEN_KEYS = {"password", "token", "access_token", "refresh_token", "api_key", "secret", "cookie", "recovery_code"}
+# Compared after key_name(). Must match SECRET_KEYS in Shared/Workflow-Contracts/validate_handoff.py.
+FORBIDDEN_KEYS = {
+    "password", "apikey", "accesstoken", "refreshtoken", "secret", "secretkey", "clientsecret",
+    "token", "authtoken", "recoverycode", "recoverycodes", "cookie", "cookies",
+}
+
+def key_name(key) -> str:
+    return re.sub(r"[_\- ]", "", str(key).lower())
+
+def strip_forbidden(node, path: tuple = ()) -> tuple:
+    """Copy of node without credential keys at any depth, plus the path of each removed key (never its value)."""
+    if not isinstance(node, (dict, list)):
+        return node, []
+    kept, found = {}, []
+    for key, value in node.items() if isinstance(node, dict) else enumerate(node):
+        child_path = (*path, str(key))
+        if key_name(key) in FORBIDDEN_KEYS:
+            found.append(child_path)
+            continue
+        kept[key], below = strip_forbidden(value, child_path)
+        found.extend(below)
+    return (kept if isinstance(node, dict) else list(kept.values())), found
 
 def check_accounts(state: dict | None = None) -> dict:
-    existing = (state or {}).get("connections", {})
+    # Everything below reads the stripped copy, so a credential value cannot be echoed into the report
+    clean_state, forbidden_paths = strip_forbidden(state or {})
+    existing = clean_state.get("connections", {})
     results = []
-    secrets_detected = []
+    forbidden_by_platform = {}
+    for path in forbidden_paths:
+        in_record = path[0] == "connections" and len(path) > 2
+        platform = path[1] if in_record else None
+        forbidden_by_platform.setdefault(platform, []).append(".".join(path[2:] if in_record else path))
+    secrets_detected = [{"platform": platform, "forbidden_keys": keys, "credentials_stored": True}
+                        for platform, keys in forbidden_by_platform.items()]
 
     for acct in REQUIRED_ACCOUNTS:
         name = acct["platform"]
         rec = existing.get(name, {})
-        # Reject any credential storage attempts
-        bad_keys = [k for k in rec.keys() if k.lower() in FORBIDDEN_KEYS]
-        if bad_keys:
-            secrets_detected.append({"platform": name, "forbidden_keys": bad_keys})
-        status = rec.get("status", "NOT_CONNECTED")
+        if not isinstance(rec, dict):
+            rec = {}
+        status = rec.get("status")
+        if not isinstance(status, str):
+            status = "NOT_CONNECTED"
         verified_artist = rec.get("artist_account_confirmed") == "Nikó"
         if status in {"CONNECTED_READ_ONLY", "VERIFIED"} and not verified_artist:
             status = "PERMISSION_GAP"
@@ -40,7 +70,7 @@ def check_accounts(state: dict | None = None) -> dict:
             "artist_account_confirmed": rec.get("artist_account_confirmed"),
             "missing_permissions": rec.get("missing_permissions", [] if verified_artist else ["owner_auth_and_account_verification"]),
             "next_action": "Reuse approved connection" if status in {"CONNECTED_READ_ONLY", "VERIFIED"} else f"Present official connector card or open {acct['signin_url']} for Jacob to sign in",
-            "credentials_stored": False if not bad_keys else True,
+            "credentials_stored": name in forbidden_by_platform,
         })
 
     return {
