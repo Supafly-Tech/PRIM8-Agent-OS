@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Simone catalog manager: idempotent intake, SHA-256 dedupe, rename protection, and approved asset filing."""
+from contextlib import ExitStack
 import hashlib
 import json
 import re
@@ -155,11 +156,15 @@ def file_approved_outputs(ledger: dict, song_id: str, master_wav: Path, lyrics_m
     lyrics_dest = song_dir / "Song Assets" / "Lyrics.md"
 
     lyrics_digest = sha256_file(lyrics_md)
-    if not owner_gate.g2_authorized(
-        approval, "Simone", "file_master", song_id, approval.get("approved_version"),
-        str(master_wav.absolute()), master_sha, str(lyrics_md.absolute()),
-        str(master_dest), str(lyrics_dest), filing_lyrics_hash=lyrics_digest
-    ):
+
+    def approved_pair():
+        return owner_gate.g2_authorized(
+            approval, "Simone", "file_master", song_id, approval.get("approved_version"),
+            str(master_wav.absolute()), master_sha, str(lyrics_md.absolute()),
+            str(master_dest), str(lyrics_dest), filing_lyrics_hash=lyrics_digest
+        )
+
+    if not approved_pair():
         return {"status": "BLOCKED", "error": "Authenticated exact G2 decision unavailable"}
 
     entry = {
@@ -170,37 +175,74 @@ def file_approved_outputs(ledger: dict, song_id: str, master_wav: Path, lyrics_m
         "lyrics_sha256": lyrics_digest,
         "approved_version": approval.get("approved_version"),
     }
-    replay = entry in ledger["filed_assets"]
-    for dest, digest in ((master_dest, master_sha), (lyrics_dest, lyrics_digest)):
-        if dest.is_symlink() or ((replay or dest.exists()) and
-                                (not dest.is_file() or sha256_file(dest) != digest)):
-            return {"status": "BLOCKED", "error": "Missing or conflicting filed asset"}
-    if replay:
-        return {"status": "IDEMPOTENT_SKIP", **entry}
+    assets = [(master_wav, master_dest, master_sha), (lyrics_md, lyrics_dest, lyrics_digest)]
+    # Serialize retries so one filing cannot adopt another's uncommitted links.
+    lock = song_dir / ".filing-lock"
+    try:
+        lock.mkdir()
+    except OSError:
+        return {"status": "BLOCKED", "error": "Filing busy or interrupted. Check before retry."}
+    try:
+        if entry in ledger["filed_assets"]:
+            if not all(_matches(dest, digest) for _, dest, digest in assets):
+                return {"status": "BLOCKED", "error": "Missing or conflicting filed asset"}
+            return {"status": "IDEMPOTENT_SKIP", **entry}
 
-    for source, dest, digest in ((master_wav, master_dest, master_sha), (lyrics_md, lyrics_dest, lyrics_digest)):
-        with tempfile.TemporaryDirectory(dir=dest.parent) as tmp:
-            staged = Path(tmp) / "asset"
-            shutil.copy2(source, staged)
-            if sha256_file(staged) != digest:
-                return {"status": "BLOCKED", "error": "Source changed"}
+        with ExitStack() as staging:
+            pending = []
+            for source, dest, digest in assets:
+                if dest.is_symlink() or dest.exists():
+                    if not _matches(dest, digest):
+                        return {"status": "BLOCKED", "error": "Destination conflict"}
+                    continue
+                tmp = staging.enter_context(tempfile.TemporaryDirectory(dir=dest.parent))
+                staged = Path(tmp) / "asset"
+                shutil.copy2(source, staged)
+                if sha256_file(staged) != digest:
+                    return {"status": "BLOCKED", "error": "Source changed"}
+                pending.append((staged, dest))
+
+            created = []
+            committed = False
             try:
-                os.link(staged, dest)
-            except FileExistsError:
-                if dest.is_symlink() or not dest.is_file() or sha256_file(dest) != digest:
-                    return {"status": "BLOCKED", "error": "Destination conflict"}
+                for staged, dest in pending:
+                    if not approved_pair():
+                        return {"status": "BLOCKED", "error": "G2 invalidated during filing"}
+                    os.link(staged, dest)
+                    created.append((staged, dest))
+                if not all(_matches(dest, digest) for _, dest, digest in assets) or not approved_pair():
+                    return {"status": "BLOCKED", "error": "Filing readback or final G2 check failed"}
+                ledger["filed_assets"].append(entry)
+                ledger["songs"][song_id]["status"] = "READY FOR REVIEW"
+                committed = True
+            finally:
+                if not committed:
+                    _rollback_links(created)
+        return {"status": "ACCEPTED", **entry}
+    except OSError:
+        return {"status": "BLOCKED", "error": "Filing I/O error. Reconcile destinations before retry."}
+    finally:
+        lock.rmdir()
 
-    # Readback verification
-    if sha256_file(master_dest) != master_sha:
-        return {"status": "FAILED", "error": "Post-copy SHA-256 readback mismatch on master WAV"}
 
-    lyrics_sha = sha256_file(lyrics_dest)
-    if lyrics_sha != lyrics_digest:
-        return {"status": "FAILED", "error": "Lyrics readback mismatch"}
-    ledger["filed_assets"].append(entry)
-    # The receiving agent still has to accept the filing receipt.
-    ledger["songs"][song_id]["status"] = "READY FOR REVIEW"
-    return {"status": "ACCEPTED", **entry}
+def _rollback_links(created):
+    # Try every link even when one destination has disappeared or is locked.
+    failure = None
+    for staged, dest in reversed(created):
+        try:
+            if not dest.is_symlink() and dest.samefile(staged):
+                dest.unlink()
+        except FileNotFoundError:
+            continue
+        except OSError as exc:
+            failure = exc
+    if failure:
+        raise failure
+
+
+def _matches(path, digest):
+    return not path.is_symlink() and path.is_file() and sha256_file(path) == digest
+
 
 if __name__ == "__main__":
     print(json.dumps({"usage": "Call intake_song(ledger, task_id, title, source_file, catalog_root) from Python. See Simone/AGENTS.md."}))

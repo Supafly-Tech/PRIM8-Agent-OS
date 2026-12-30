@@ -84,6 +84,73 @@ class TestG2(unittest.TestCase):
             self.assertEqual(self.file()["status"], "BLOCKED")
             self.assertFalse(self.filed.exists())
 
+    def assert_unfiled(self):
+        self.assertFalse(self.filed.exists())
+        self.assertFalse(self.filed_lyrics.exists())
+        self.assertEqual(self.ledger["filed_assets"], [])
+        self.assertEqual(self.ledger["songs"]["CAT-001"]["status"], "QUEUED")
+
+    def test_revoked_during_staging(self):
+        with self.synthetic() as decision:
+            self.assertTrue(self.export()["exported"])
+            copy = cm.shutil.copy2
+
+            def revoke(source, target):
+                copy(source, target)
+                decision.return_value = None
+
+            with patch.object(cm.shutil, "copy2", revoke):
+                self.assertEqual(self.file()["status"], "BLOCKED")
+            self.assert_unfiled()
+
+    def test_lyrics_changed_while_copying_master(self):
+        with self.synthetic():
+            self.assertTrue(self.export()["exported"])
+            copy = cm.shutil.copy2
+
+            def change(source, target):
+                copy(source, target)
+                if source == self.exported:
+                    self.lyrics.write_text("edited during staging")
+
+            with patch.object(cm.shutil, "copy2", change):
+                self.assertEqual(self.file()["status"], "BLOCKED")
+            self.assert_unfiled()
+
+    def test_revoked_between_links(self):
+        with self.synthetic() as decision:
+            self.assertTrue(self.export()["exported"])
+            link = cm.os.link
+
+            def revoke(source, target):
+                link(source, target)
+                decision.return_value = None
+
+            with patch.object(cm.os, "link", side_effect=revoke) as publish:
+                self.assertEqual(self.file()["status"], "BLOCKED")
+                publish.assert_called_once()
+            self.assert_unfiled()
+
+    def test_second_link_failure_and_retry(self):
+        with self.synthetic():
+            self.assertTrue(self.export()["exported"])
+            link = cm.os.link
+
+            def interrupt(source, target):
+                if target == self.filed_lyrics:
+                    raise OSError("filing interrupted")
+                link(source, target)
+
+            with patch.object(cm.os, "link", interrupt):
+                self.assertEqual(self.file()["status"], "BLOCKED")
+                self.assert_unfiled()
+                self.filed.write_bytes(self.exported.read_bytes())
+                self.assertEqual(self.file()["status"], "BLOCKED")
+                self.assertEqual(self.filed.read_bytes(), self.exported.read_bytes())
+                self.assertEqual(self.ledger["filed_assets"], [])
+            self.assertEqual(self.file()["status"], "ACCEPTED")
+            self.assertEqual(self.file()["status"], "IDEMPOTENT_SKIP")
+
     def test_changed_decision(self):
         with self.synthetic():
             for field in ("approved_scope", "approved_song_id", "approved_version", "approved_sha256",
@@ -121,7 +188,15 @@ class TestG2(unittest.TestCase):
         with self.synthetic():
             other = self.root / "other"
             other.mkdir()
-            self.exported.parent.symlink_to(other, target_is_directory=True)
+            try:
+                self.exported.parent.symlink_to(other, target_is_directory=True)
+            except OSError as exc:
+                if getattr(exc, "winerror", None) != 1314:
+                    raise
+                # Standard Windows users can still exercise directory redirection.
+                import _winapi
+                _winapi.CreateJunction(str(other), str(self.exported.parent))
+                self.assertTrue(self.exported.parent.is_junction())
             self.assertFalse(self.export()["exported"])
             self.assertEqual(list(other.iterdir()), [])
 

@@ -16,8 +16,8 @@ LINK_RE = re.compile(r"""(?ix)
     (?: com|net|org|music|link|app|live|studio|audio|stream|online|site|xyz|social|bio|info|art|club|store|cloud
       # Short endings that are also words (it, me, so, no) need a path to count as a link.
       | (?:ca|co|ee|fi|fm|gg|io|ly|tv|uk)
-      | (?!md\b|js\b|py\b)[a-z]{2}(?=/|\#|\?\w|:\d)
-      | (?!and/|wav/|mp3/|flac/|txt/|json/|md/|pdf/|png/|jpg/)[a-z]{3,}(?=/) )
+      | [a-z]{2}(?=/|\#|\?\w|:\d)
+      | (?!and/|wav/|mp3/|flac/|txt/|json/|pdf/|png/|jpg/)[a-z]{3,}(?=/) )
     (?![^\W_]|-|\.[^\W_]) (?:[/?\#:][^\s<>"']*)?
   | (?:[\w-]+\.)+(?:com|net|org|link|ee|fi|be|fm|io|co|to)(?:(?-i:[A-Z])[a-z]+|listen|stream|now|today|click|follow|go)
 """)

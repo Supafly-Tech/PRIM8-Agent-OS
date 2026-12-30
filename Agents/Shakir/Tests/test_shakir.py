@@ -104,6 +104,15 @@ class TestShakir(unittest.TestCase):
         for caption in ("niko.net", "niko.ORG", "niko.fm", "Nikó.com", "youtube.com/@niko"):
             self.assertFalse(self._check(caption)[0], caption)
 
+    def test_file_like_domains_with_paths_need_exact_verification(self):
+        for url in ("listen.md/track", "music.py/album", "site.js/play"):
+            with self.subTest(url=url):
+                batch = {"streaming_link_verified": True, "verified_streaming_urls": [url]}
+                self.assertFalse(self._check(url)[0])
+                self.assertFalse(self._check(url + "2", batch)[0])
+                self.assertTrue(self._check(f"Listen ({url}).", batch)[0])
+        self.assertTrue(self._check("See Lyrics.md, main.js and script.py")[0])
+
     def test_bare_domain_link_passes_only_on_exact_verified_match(self):
         approved = "open.spotify.com/track/abc"
         batch = {"streaming_link_verified": True, "verified_streaming_urls": [approved, "unitedmasters.com"]}
