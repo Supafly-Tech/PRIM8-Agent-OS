@@ -94,23 +94,32 @@ class TestIntegrationAndPortability(unittest.TestCase):
                 "approved_scope": "official master export & internal filing",
             }
             dest = d / "DreExport" / f"{cand.stem}_OFFICIAL_v01.wav"
+            folder = Path(intake["folder"])
+            lyrics = Path(lyr["file"]).resolve()
             approval.update(approved_song_id=song_id, approved_asset_path=str(cand.resolve()),
-                            approved_action="export_master", approved_destination=str(dest.resolve()))
-            synthetic_decision.return_value = approval.copy()
-            exp = meg.export_official_master(cand, d / "DreExport", "v01", approval, song_id=song_id)
+                            approved_operations={"Dre": "export_master", "Simone": "file_master"},
+                            approved_export_destination=str(dest.resolve()),
+                            approved_master_destination=str((folder / "Audio/Masters" / dest.name).resolve()),
+                            approved_lyrics_path=str(lyrics),
+                            approved_lyrics_destination=str((folder / "Song Assets/Lyrics.md").resolve()),
+                            approved_lyrics_sha256=cm.sha256_file(lyrics))
+            synthetic_decision.return_value = json.loads(json.dumps(approval))
+            exp = meg.export_official_master(cand, d / "DreExport", "v01", approval,
+                                             song_id=song_id, lyrics_md=lyrics)
             self.assertTrue(exp["exported"])
 
-            # 6. Validate handoff receipt & Simone filing
+            # 6. The same pair goes from Dre to Simone and back as a filing receipt.
+            lyric_ref = dict(path=str(lyrics), version="v01", sha256=cm.sha256_file(lyrics))
             receipt = {
-                "task_id": "TASK-FILE-001",
+                "task_id": "TASK-EXPORT-001",
                 "song_id": song_id,
                 "sender": "Dre",
                 "receiver": "Simone",
                 "status": "COMPLETE",
                 "timestamp": "2026-12-28T12:00:00-08:00",
                 "timezone": "America/Los_Angeles",
-                "source_refs": [{"path": str(cand.resolve()), "version": "v01", "sha256": cand_sha}],
-                "output_refs": [{"path": exp["dest"], "version": "v01", "sha256": exp["sha256"]}],
+                "source_refs": [{"path": str(cand.resolve()), "version": "v01", "sha256": cand_sha}, lyric_ref],
+                "output_refs": [{"path": exp["dest"], "version": "v01", "sha256": exp["sha256"]}, lyric_ref],
                 "checks_performed": ["sha256_verified", "ebur128_measured", "single_lyrics_md"],
                 "next_step": "COS verification",
                 "deliverable": "Official master WAV + single Lyrics.md",
@@ -124,15 +133,19 @@ class TestIntegrationAndPortability(unittest.TestCase):
             ok, errs = vh.validate_handoff(receipt, seen_task_ids=set())
             self.assertTrue(ok, errs)
 
-            folder = Path(intake["folder"])
-            approval = dict(approval, approved_asset_path=str(dest.resolve()), approved_action="file_master",
-                            approved_destination=str((folder / "Audio/Masters" / dest.name).resolve()),
-                            approved_lyrics_path=str(Path(lyr["file"]).resolve()),
-                            approved_lyrics_destination=str((folder / "Song Assets/Lyrics.md").resolve()),
-                            approved_lyrics_sha256=cm.sha256_file(Path(lyr["file"])))
-            synthetic_decision.return_value = approval.copy()
-            filed = cm.file_approved_outputs(ledger, song_id, Path(exp["dest"]), Path(lyr["file"]), approval)
+            filed = cm.file_approved_outputs(ledger, song_id, Path(exp["dest"]), lyrics, approval)
             self.assertEqual(filed["status"], "ACCEPTED")
+            self.assertEqual(ledger["songs"][song_id]["status"], "READY FOR REVIEW")
+            filing = dict(receipt, task_id="TASK-FILE-001", sender="Simone", receiver="Dre",
+                          action="file_master", destination=filed["master_dest"],
+                          source_refs=receipt["output_refs"],
+                          output_refs=[dict(path=filed["master_dest"], version="v01", sha256=filed["master_sha256"]),
+                                       dict(path=filed["lyrics_dest"], version="v01", sha256=filed["lyrics_sha256"])],
+                          checks_performed=["master_readback", "lyrics_readback"],
+                          acknowledgment=dict(state="ACCEPTED", by="Dre"))
+            ok, errs = vh.validate_handoff(filing, seen_task_ids={receipt["task_id"]})
+            self.assertTrue(ok, errs)
+            self.assertEqual(approval, synthetic_decision.return_value)
 
             # 7. COS verifies filed master + single Lyrics.md (never generates duplicate)
             cos_lyr = audio_meta_audit.verify_single_lyrics(Path(filed["lyrics_dest"]).parent, song_id)

@@ -11,6 +11,11 @@
       "path": "Audio/Originals/song.wav",
       "version": "v01",
       "sha256": "REPLACE_WITH_SHA256"
+    },
+    {
+      "path": "DreWork/Lyrics.md",
+      "version": "v01",
+      "sha256": "REPLACE_WITH_LYRICS_SHA256"
     }
   ],
   "output_refs": [
@@ -18,6 +23,11 @@
       "path": "Audio/Masters/song_MASTER_v01.wav",
       "version": "v01",
       "sha256": "REPLACE_WITH_SHA256"
+    },
+    {
+      "path": "DreWork/Lyrics.md",
+      "version": "v01",
+      "sha256": "REPLACE_WITH_LYRICS_SHA256"
     }
   ],
   "checks_performed": [
@@ -40,9 +50,13 @@
     "approved_sha256": null,
     "approved_song_id": null,
     "approved_asset_path": null,
-    "approved_action": null,
-    "approved_destination": null,
-    "approved_scope": null
+    "approved_scope": null,
+    "approved_operations": null,
+    "approved_export_destination": null,
+    "approved_master_destination": null,
+    "approved_lyrics_path": null,
+    "approved_lyrics_sha256": null,
+    "approved_lyrics_destination": null
   },
   "acknowledgment": {
     "state": "PENDING",

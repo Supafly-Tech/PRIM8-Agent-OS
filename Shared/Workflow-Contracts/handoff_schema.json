@@ -161,6 +161,45 @@
             "string",
             "null"
           ]
+        },
+        "approved_operations": {
+          "enum": [
+            null,
+            {
+              "Dre": "export_master",
+              "Simone": "file_master"
+            }
+          ]
+        },
+        "approved_export_destination": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "approved_master_destination": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "approved_lyrics_path": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "approved_lyrics_sha256": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "approved_lyrics_destination": {
+          "type": [
+            "string",
+            "null"
+          ]
         }
       }
     },

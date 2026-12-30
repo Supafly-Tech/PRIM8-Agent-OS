@@ -7,8 +7,8 @@
   2. Reject duplicate `Lyrics.md` filings for the same version.
   3. Copy official WAV to `<song>/Audio/Masters/` and `Lyrics.md` to `<song>/Song Assets/`.
   4. Verify post-copy SHA-256 readback equals source SHA-256.
-  5. Record filing receipt and mark `acknowledgment.state = "ACCEPTED"`.
-- **Decisions & Approvals:** Requires prior Gate `G2` from Jacob; Simone asks before renaming any existing non-empty file/folder.
+  5. Send the two-output filing receipt back to Dre. Only Dre can acknowledge that receipt. Validate it before reporting completion.
+- **Decisions & Approvals:** Use the same authenticated G2 decision as Dre, covering both hashes and exact destinations. Simone may only file the approved pair. Any binding change requires fresh approval; Simone asks before renaming any existing non-empty file/folder.
 - **Expected Outputs:** Filed assets + verified filing receipt.
 - **Completion Criteria:** Readback SHA-256 matches, ledger updated, receipt accepted.
 - **Exception Handling:** Destination exists with different checksum → `BLOCKED` (never overwrite).

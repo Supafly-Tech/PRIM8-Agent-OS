@@ -41,7 +41,7 @@ class TestSimone(unittest.TestCase):
             allowed = cm.safe_rename_check(folder, "RenamedSong", owner_approved=True)
             self.assertFalse(allowed["allowed"])  # an argument cannot authorize a rename
 
-    @patch("owner_gate.authorized", return_value=True)  # isolate synthetic file handling
+    @patch("owner_gate.g2_authorized", return_value=True)  # isolate synthetic file handling
     def test_filing_enforces_gate_g2_and_readback(self, _synthetic_gate):
         with tempfile.TemporaryDirectory() as td:
             d = Path(td)
@@ -70,7 +70,7 @@ class TestSimone(unittest.TestCase):
             self.assertTrue(Path(res_ok["master_dest"]).exists())
             self.assertTrue(Path(res_ok["lyrics_dest"]).exists())
 
-    @patch("owner_gate.authorized", return_value=True)  # isolate synthetic file handling
+    @patch("owner_gate.g2_authorized", return_value=True)  # isolate synthetic file handling
     def test_filing_never_replaces_different_lyrics(self, _synthetic_gate):
         with tempfile.TemporaryDirectory() as td:
             d = Path(td)

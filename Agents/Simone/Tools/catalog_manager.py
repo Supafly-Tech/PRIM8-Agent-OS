@@ -141,27 +141,40 @@ def file_approved_outputs(ledger: dict, song_id: str, master_wav: Path, lyrics_m
     if approval.get("approved_sha256") != master_sha:
         return {"status": "BLOCKED", "error": "Approval invalidated: master WAV SHA-256 does not match approved_sha256"}
 
-    lyrics_text = lyrics_md.read_text(encoding="utf-8")
+    try:
+        lyrics_text = lyrics_md.read_text(encoding="utf-8")
+    except (OSError, UnicodeError):
+        return {"status": "BLOCKED", "error": "Unreadable Lyrics.md"}
     if not re.search(rf"(?m)^(?:- )?song_id: {re.escape(song_id)}[ \t]*$", lyrics_text):
         return {"status": "FAILED", "error": f"Lyrics.md does not reference {song_id}"}
 
-    song_dir = Path(ledger["songs"][song_id]["folder"])
+    song_dir = Path(ledger["songs"][song_id]["folder"]).absolute()
     master_dest = song_dir / "Audio/Masters" / master_wav.name
     lyrics_dest = song_dir / "Song Assets" / "Lyrics.md"
 
     lyrics_digest = sha256_file(lyrics_md)
-    if not owner_gate.authorized(
-        approval, "G2", song_id, str(master_wav.resolve()), approval.get("approved_version"),
-        master_sha, "file_master", str(master_dest.resolve()), lyrics_sha256=lyrics_digest,
-        lyrics_path=str(lyrics_md.resolve()), lyrics_destination=str(lyrics_dest.resolve())
+    if not owner_gate.g2_authorized(
+        approval, "Simone", "file_master", song_id, approval.get("approved_version"),
+        str(master_wav.absolute()), master_sha, str(lyrics_md.absolute()),
+        str(master_dest), str(lyrics_dest), filing_lyrics_hash=lyrics_digest
     ):
-        return {"status": "BLOCKED", "error": "Authenticated exact filing decision unavailable"}
+        return {"status": "BLOCKED", "error": "Authenticated exact G2 decision unavailable"}
 
-    if master_dest.exists() and sha256_file(master_dest) != master_sha:
-        return {"status": "BLOCKED", "error": "Destination master already exists with different content; refusing overwrite"}
-
-    if lyrics_dest.exists() and sha256_file(lyrics_dest) != sha256_file(lyrics_md):
-        return {"status": "BLOCKED", "error": "Filed Lyrics.md differs; refusing overwrite without Jacob's yes"}
+    entry = {
+        "song_id": song_id,
+        "master_dest": str(master_dest),
+        "master_sha256": master_sha,
+        "lyrics_dest": str(lyrics_dest),
+        "lyrics_sha256": lyrics_digest,
+        "approved_version": approval.get("approved_version"),
+    }
+    replay = entry in ledger["filed_assets"]
+    for dest, digest in ((master_dest, master_sha), (lyrics_dest, lyrics_digest)):
+        if dest.is_symlink() or ((replay or dest.exists()) and
+                                (not dest.is_file() or sha256_file(dest) != digest)):
+            return {"status": "BLOCKED", "error": "Missing or conflicting filed asset"}
+    if replay:
+        return {"status": "IDEMPOTENT_SKIP", **entry}
 
     for source, dest, digest in ((master_wav, master_dest, master_sha), (lyrics_md, lyrics_dest, lyrics_digest)):
         with tempfile.TemporaryDirectory(dir=dest.parent) as tmp:
@@ -182,16 +195,9 @@ def file_approved_outputs(ledger: dict, song_id: str, master_wav: Path, lyrics_m
     lyrics_sha = sha256_file(lyrics_dest)
     if lyrics_sha != lyrics_digest:
         return {"status": "FAILED", "error": "Lyrics readback mismatch"}
-    entry = {
-        "song_id": song_id,
-        "master_dest": str(master_dest),
-        "master_sha256": master_sha,
-        "lyrics_dest": str(lyrics_dest),
-        "lyrics_sha256": lyrics_sha,
-        "approved_version": approval.get("approved_version"),
-    }
     ledger["filed_assets"].append(entry)
-    ledger["songs"][song_id]["status"] = "COMPLETE"
+    # The receiving agent still has to accept the filing receipt.
+    ledger["songs"][song_id]["status"] = "READY FOR REVIEW"
     return {"status": "ACCEPTED", **entry}
 
 if __name__ == "__main__":

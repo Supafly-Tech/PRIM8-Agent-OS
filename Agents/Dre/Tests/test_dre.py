@@ -120,7 +120,7 @@ class TestDre(unittest.TestCase):
             self.assertEqual(taken.read_bytes(), b"earlier backup")
             self.assertEqual((d / "Lyrics.md").read_bytes(), b"hand-written lyrics")
 
-    @patch("owner_gate.authorized", return_value=True)  # isolate synthetic file handling
+    @patch("owner_gate.g2_authorized", return_value=True)  # isolate synthetic file handling
     def test_master_export_gate_blocks_unapproved_and_version_rotation(self, _synthetic_gate):
         with tempfile.TemporaryDirectory() as td:
             d = Path(td)
@@ -143,7 +143,7 @@ class TestDre(unittest.TestCase):
             self.assertFalse(inv["exported"])
             self.assertEqual(inv["status"], "INVALIDATED")
 
-    @patch("owner_gate.authorized", return_value=True)  # isolate synthetic file handling
+    @patch("owner_gate.g2_authorized", return_value=True)  # isolate synthetic file handling
     def test_export_blocks_failed_qc_and_overwrite(self, _synthetic_gate):
         with tempfile.TemporaryDirectory() as td:
             d = Path(td)
@@ -158,7 +158,7 @@ class TestDre(unittest.TestCase):
             make_wav(song, amp=6000)
             self.assertEqual(meg.export_official_master(song, d / "out", "v01", approve(song))["status"], "BLOCKED")
 
-    @patch("owner_gate.authorized", return_value=True)  # isolate synthetic file handling
+    @patch("owner_gate.g2_authorized", return_value=True)  # isolate synthetic file handling
     def test_concurrent_exports_preserve_one_approved_master(self, _synthetic_gate):
         from concurrent.futures import ThreadPoolExecutor
         from threading import Barrier
@@ -182,7 +182,7 @@ class TestDre(unittest.TestCase):
             winner = next(r for r in results if r["exported"])
             self.assertEqual(meg.sha256_file(Path(winner["dest"])), winner["sha256"])
 
-    @patch("owner_gate.authorized", return_value=True)  # isolate synthetic file handling
+    @patch("owner_gate.g2_authorized", return_value=True)  # isolate synthetic file handling
     def test_float_wav_exports_and_unreadable_file_is_blocked(self, _synthetic_gate):
         with tempfile.TemporaryDirectory() as td:
             d = Path(td)

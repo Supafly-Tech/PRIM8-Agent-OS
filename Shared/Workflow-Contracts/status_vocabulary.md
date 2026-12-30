@@ -13,7 +13,22 @@ Completion rule: A task may only be marked `COMPLETE` after verified output **an
 
 An accepted acknowledgment must name the receiver. Completion also needs versioned, hashed outputs, recorded checks and no open blockers or missing inputs. The validator checks declarations. It cannot establish who sent an acknowledgment or that a remote output exists.
 
-Use `action=internal_handoff` with `required=false`, no gate and `status=NOT_REQUIRED` only for ordinary internal transfers. Gated receipts use `required=true`, the gate and action from `owner_gate.GATES`, and an exact destination. An approved decision binds the song ID, asset path, version, SHA-256, action, destination and scope through the corresponding `approved_*` fields. Export binds the source candidate and checks the destination output against it. Filing requires a separate decision covering the actual master and lyrics paths, hashes and destinations.
+Use `action=internal_handoff` with `required=false`, no gate and `status=NOT_REQUIRED` only for ordinary internal transfers. Gated receipts use `required=true`, the gate and action from `owner_gate.GATES`, and an exact destination. An approved decision binds the song ID, asset path, version, SHA-256, action, destination and scope through the corresponding `approved_*` fields. For G2, Jacob gives one listening approval for one finished master and its matching lyrics. Both operations must match that same decision.
+
+### G2 receipt fields
+
+Use the exact scope `official master export & internal filing` and `approved_operations` equal to `{"Dre":"export_master","Simone":"file_master"}`. Bind the song ID, shared version, candidate path and SHA-256, lyrics path and SHA-256, export destination and both filing destinations. Use canonical absolute paths. An altered binding requires fresh approval. The pending template contains illustrative placeholders only.
+
+Both reference arrays contain the WAV first and lyrics second, each with path, version and SHA-256. The receipt destination is the output WAV path. Lyrics stay at their original approved location until Simone copies them.
+
+| Action | Sender → accepting receiver | Sources | Outputs |
+| --- | --- | --- | --- |
+| `export_master` | Dre → Simone | candidate and lyrics | exported WAV and same lyrics |
+| `file_master` | Simone → Dre | exported WAV and same lyrics | catalog WAV and catalog lyrics |
+
+Use distinct task IDs. Supply previously processed IDs to the validator. Only record completion after successful readback and receiver acceptance. Simone's local filing result confirms copy and readback only. The ledger stays ready for review pending receipt acceptance. An identical filing retry checks existing bytes and skips duplicate ledger updates. A missing or altered filed asset blocks replay.
+
+The trusted runtime must authenticate each caller, verify the current decision and receiver acknowledgment, and enforce task history. The local validator checks declared roles and reads approved local assets only after the decision matches. It cannot authenticate people or maintain distributed replay state.
 
 The offline runtime has no authenticated decision provider. A JSON file cannot authorize gated completion, master export or filing. Local tests simulate a decision only inside temporary fixtures. No validation result authorizes external action. Jacob retains all decisions under the [owner approval policy](../Governance/OWNER_APPROVAL_GATES.md).
 

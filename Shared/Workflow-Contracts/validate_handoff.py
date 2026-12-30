@@ -123,16 +123,19 @@ def validate_handoff(receipt: Dict, seen_task_ids: Set[str] | None = None) -> Tu
                 and re.fullmatch("[0-9a-f]{64}", ref["sha256"]) for ref in refs
             ):
                 errors.append("Expected versioned output with valid SHA-256")
+            elif state == "APPROVED" and gate == "G2":
+                sources = receipt["source_refs"]
+                if (len(refs) != 2 or not isinstance(sources, list) or len(sources) != 2
+                        or not all(isinstance(r, dict) for r in sources)
+                        or not owner_gate.g2_authorized(
+                            approval, receipt["sender"], receipt.get("action"), receipt["song_id"],
+                            refs[0]["version"], sources[0].get("path"), refs[0]["sha256"],
+                            sources[1].get("path"), receipt.get("destination"),
+                            refs[1]["path"] if receipt.get("action") == "file_master" else None,
+                            receipt=receipt)):
+                    errors.append("Missing authenticated G2 decision or mismatched master and lyrics")
             elif state == "APPROVED":
                 ref = refs[0]
-                if receipt.get("action") == "export_master":
-                    sources = receipt["source_refs"]
-                    if (not isinstance(sources, list) or len(sources) != 1 or not isinstance(sources[0], dict)
-                            or ref["path"] != receipt.get("destination")
-                            or any(sources[0].get(k) != ref[k] for k in ("version", "sha256"))):
-                        errors.append("Export must preserve the exact candidate at the approved destination")
-                    else:
-                        ref = sources[0]
                 if len(refs) != 1 or not owner_gate.authorized(
                     approval, gate, receipt["song_id"], ref.get("path"), ref["version"], ref["sha256"],
                     receipt.get("action"), receipt.get("destination")
