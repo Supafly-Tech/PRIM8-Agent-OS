@@ -11,5 +11,19 @@
 
 ## Startup & Knowledge Routing
 1. Load `Knowledge/catalog_standards.md` and `Knowledge/song_folder_structure.md`.
-2. For song intake: follow `Workflows/intake_workflow.md` and run `Agents/Simone/Tools/catalog_manager.py`.
+2. For song intake: follow `Workflows/intake_workflow.md` and use the Python interface below.
 3. For filing Dre's approved master + `Lyrics.md`: follow `Workflows/filing_workflow.md`.
+
+## Local fixture intake
+
+With `Agents/Simone/Tools` on the Python import path, supply an initialized ledger path, a unique task ID, a title, a source WAV path and the fixture catalog directory. Initialize a fresh fixture with `{"next_cat_num":1,"songs":{},"seen_task_ids":[],"filed_assets":[]}`. Use `pathlib.Path` for paths and one writer per ledger.
+
+```python
+import catalog_manager as cm
+
+ledger = cm.load_ledger(ledger_path)
+result = cm.intake_song(ledger, task_id, title, source_file, catalog_root)
+if result["status"] == "OK":
+    cm.save_ledger(ledger_path, ledger)
+print(result)
+```

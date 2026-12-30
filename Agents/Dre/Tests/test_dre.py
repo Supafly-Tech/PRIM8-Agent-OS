@@ -5,6 +5,7 @@ import struct
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 import wave
 from datetime import datetime
 from pathlib import Path
@@ -81,6 +82,8 @@ class TestDre(unittest.TestCase):
     def test_lyrics_first_write_no_backup_and_each_rewrite_keeps_its_own(self):
         with tempfile.TemporaryDirectory() as td:
             d = Path(td)
+            make_wav(d / "src.wav", sec=2)
+
             def write(version):
                 return lmg.generate_lyrics_md(
                     d, "CAT-099", "Test Track", d / "src.wav", version,
@@ -99,7 +102,7 @@ class TestDre(unittest.TestCase):
 
             # Backups must not count as a second lyrics file for COS
             for target in (d, d / "Lyrics.md"):
-                cos = audio_meta_audit.verify_single_lyrics(target, "CAT-099")
+                cos = audio_meta_audit.verify_single_lyrics(target, "CAT-099", d / "src.wav", "v03")
                 self.assertEqual(cos["status"], "VERIFIED")
                 self.assertEqual(cos["count"], 1)
 
@@ -119,7 +122,8 @@ class TestDre(unittest.TestCase):
             self.assertEqual(taken.read_bytes(), b"earlier backup")
             self.assertEqual((d / "Lyrics.md").read_bytes(), b"hand-written lyrics")
 
-    def test_master_export_gate_blocks_unapproved_and_version_rotation(self):
+    @patch("owner_gate.g2_authorized", return_value=True)  # isolate synthetic file handling
+    def test_master_export_gate_blocks_unapproved_and_version_rotation(self, _synthetic_gate):
         with tempfile.TemporaryDirectory() as td:
             d = Path(td)
             cand = d / "cand_v01.wav"
@@ -141,7 +145,8 @@ class TestDre(unittest.TestCase):
             self.assertFalse(inv["exported"])
             self.assertEqual(inv["status"], "INVALIDATED")
 
-    def test_export_blocks_failed_qc_and_overwrite(self):
+    @patch("owner_gate.g2_authorized", return_value=True)  # isolate synthetic file handling
+    def test_export_blocks_failed_qc_and_overwrite(self, _synthetic_gate):
         with tempfile.TemporaryDirectory() as td:
             d = Path(td)
             def approve(p):
@@ -155,7 +160,8 @@ class TestDre(unittest.TestCase):
             make_wav(song, amp=6000)
             self.assertEqual(meg.export_official_master(song, d / "out", "v01", approve(song))["status"], "BLOCKED")
 
-    def test_concurrent_exports_preserve_one_approved_master(self):
+    @patch("owner_gate.g2_authorized", return_value=True)  # isolate synthetic file handling
+    def test_concurrent_exports_preserve_one_approved_master(self, _synthetic_gate):
         from concurrent.futures import ThreadPoolExecutor
         from threading import Barrier
 
@@ -178,7 +184,8 @@ class TestDre(unittest.TestCase):
             winner = next(r for r in results if r["exported"])
             self.assertEqual(meg.sha256_file(Path(winner["dest"])), winner["sha256"])
 
-    def test_float_wav_exports_and_unreadable_file_is_blocked(self):
+    @patch("owner_gate.g2_authorized", return_value=True)  # isolate synthetic file handling
+    def test_float_wav_exports_and_unreadable_file_is_blocked(self, _synthetic_gate):
         with tempfile.TemporaryDirectory() as td:
             d = Path(td)
             def approve(p):

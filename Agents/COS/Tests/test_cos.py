@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Independent unit & regression tests for COS."""
+import hashlib
 import json
 import shutil
 import subprocess
@@ -38,10 +39,17 @@ def make_float_wav(path: Path, duration_sec: float = 0.5, sr: int = 44100):
     body = b"WAVE" + b"fmt " + struct.pack("<I", len(fmt)) + fmt + b"data" + struct.pack("<I", len(frames)) + bytes(frames)
     path.write_bytes(b"RIFF" + struct.pack("<I", len(body)) + body)
 
-def run_audit(audio: Path):
-    """Run the audit command next to a Lyrics.md that verifies, so only the audio can fail it."""
+def write_lyrics(audio: Path):
     lyrics = audio.parent / "Lyrics.md"
-    lyrics.write_text("# Lyrics\nsong_id: CAT-099\nsource_version: v01\n[00:00.00] Test line\n", encoding="utf-8")
+    digest = hashlib.sha256(audio.read_bytes()).hexdigest()
+    lyrics.write_text("# Lyrics\nsong_id: CAT-099\nsource_version: v01\n"
+                      f"source_sha256: {digest}\nlyrics_status: DRAFT\n"
+                      "updated_at: 2026-01-01T00:00:00Z\n[00:00.00] Test line\n", encoding="utf-8")
+    return lyrics
+
+
+def run_audit(audio: Path):
+    lyrics = write_lyrics(audio)
     proc = subprocess.run(
         [sys.executable, str(COS_TOOLS / "audio_meta_audit.py"), "--audio", str(audio),
          "--lyrics", str(lyrics), "--song-id", "CAT-099"],
@@ -83,15 +91,18 @@ class TestCOS(unittest.TestCase):
             wav_p = d / "test.wav"
             lyr_p = d / "Lyrics.md"
             make_test_wav(wav_p)
-            lyr_p.write_text("# Lyrics\nsong_id: CAT-099\nsource_version: v01\n[00:00.00] Test line [UNCERTAIN]\n", encoding="utf-8")
+            write_lyrics(wav_p)
             a = audio_meta_audit.audit_wav(wav_p)
             self.assertEqual(a["sample_rate_hz"], 44100)
             self.assertEqual(a["channels"], 2)
             self.assertTrue(a["loudness"]["measured"])
-            l = audio_meta_audit.verify_single_lyrics(lyr_p, "CAT-099")
+            l = audio_meta_audit.verify_single_lyrics(lyr_p, "CAT-099", wav_p)
             self.assertEqual(l["status"], "VERIFIED")
             self.assertFalse(l["generated_duplicate"])
-            self.assertEqual(l["uncertain_flag_count"], 1)
+            lyr_p.write_text(lyr_p.read_text().rstrip() + " [UNCERTAIN]\n")
+            flagged = audio_meta_audit.verify_single_lyrics(lyr_p, "CAT-099", wav_p)
+            self.assertEqual(flagged["uncertain_flag_count"], 1)
+            self.assertEqual(flagged["status"], "NEEDS_FIX")
 
     def test_daily_report_no_hit_scoring(self):
         report = daily_report_builder.build_report({
@@ -114,7 +125,7 @@ class TestCOS(unittest.TestCase):
         code, out = run_audit(audio)
         self.assertEqual(code, 1, out)
         report = json.loads(out)
-        self.assertEqual(report["lyrics"]["status"], "VERIFIED")
+        self.assertEqual(report["lyrics"]["status"], "NEEDS_FIX")
         self.assertIn("wav_error", report["audio"])
 
     def test_audit_fails_on_random_bytes_named_wav(self):

@@ -104,6 +104,15 @@ class TestShakir(unittest.TestCase):
         for caption in ("niko.net", "niko.ORG", "niko.fm", "Nikó.com", "youtube.com/@niko"):
             self.assertFalse(self._check(caption)[0], caption)
 
+    def test_file_like_domains_with_paths_need_exact_verification(self):
+        for url in ("listen.md/track", "music.py/album", "site.js/play"):
+            with self.subTest(url=url):
+                batch = {"streaming_link_verified": True, "verified_streaming_urls": [url]}
+                self.assertFalse(self._check(url)[0])
+                self.assertFalse(self._check(url + "2", batch)[0])
+                self.assertTrue(self._check(f"Listen ({url}).", batch)[0])
+        self.assertTrue(self._check("See Lyrics.md, main.js and script.py")[0])
+
     def test_bare_domain_link_passes_only_on_exact_verified_match(self):
         approved = "open.spotify.com/track/abc"
         batch = {"streaming_link_verified": True, "verified_streaming_urls": [approved, "unitedmasters.com"]}
@@ -184,6 +193,15 @@ class TestShakir(unittest.TestCase):
             self.assertFalse(ok, repr(caption))
             self.assertIn("contains a link that has not been verified", errs[0])
 
+    def test_everyday_wording_is_not_a_link_or_release_claim(self):
+        for caption in ("New track soon.No rush", "Stay tuned.so close", "Working on it.me and the crew",
+                        "mixed in audacity 4.0.it slaps", "Watch now", "I just dropped my phone"):
+            ok, errs = self._check(caption)
+            self.assertTrue(ok, f"{caption}: {errs}")
+        for caption in ("Just dropped!", "just dropped my new single", "just dropped the video",
+                        "bit.ly", "distrokid.co", "site.so/niko"):
+            self.assertFalse(self._check(caption)[0], caption)
+
     def test_campaign_batch_template_passes(self):
         template = Path(__file__).resolve().parents[1] / "Templates/campaign_batch_template.json"
         ok, errs = campaign_validator.validate_batch(json.loads(template.read_text(encoding="utf-8")))
@@ -193,7 +211,10 @@ class TestShakir(unittest.TestCase):
         for value in ("false", "true", 1, None):
             batch = {"release_status_verified": value, "streaming_link_verified": True}
             self.assertFalse(self._check("Out now", batch)[0], repr(value))
-        ok, errs = self._check("Out now", {"release_status_verified": True, "streaming_link_verified": True})
+        posts = [dict(platform=p, caption="Out now", aspect_ratio="vertical")
+                 for p in campaign_validator.REQUIRED_PLATFORMS]
+        batch = dict(posts=posts, song_id="CAT-001", release_status_verified=True, streaming_link_verified=True)
+        ok, errs = campaign_validator.validate_batch(batch, verified_claims=frozenset({("CAT-001", "Out now")}))
         self.assertTrue(ok, errs)
 
     def test_null_caption_and_spend_are_empty_and_zero(self):

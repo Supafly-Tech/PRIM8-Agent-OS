@@ -1,102 +1,96 @@
 #!/usr/bin/env python3
 """COS verification tool: inspect audio file type/metadata/loudness and verify Dre's SINGLE Lyrics.md."""
 import argparse
-import hashlib
 import json
 import re
-import shutil
-import subprocess
 import sys
+from datetime import datetime
 from pathlib import Path
 
-sys.path.append(str(Path(__file__).resolve().parents[2] / "Dre" / "Tools"))
-from audio_qc import read_wav_properties
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from audio_qc import analyze_wav
 
-def sha256_file(path: Path) -> str:
-    h = hashlib.sha256()
-    with path.open("rb") as f:
-        for chunk in iter(lambda: f.read(65536), b""):
-            h.update(chunk)
-    return h.hexdigest()
 
-def measure_ebur128(wav_path: Path) -> dict:
-    if not shutil.which("ffmpeg"):
-        return {"measured": False, "reason": "ffmpeg not installed"}
-    cmd = ["ffmpeg", "-nostats", "-i", str(wav_path), "-af", "ebur128=peak=true", "-f", "null", "-"]
-    proc = subprocess.run(cmd, capture_output=True, text=True)
-    text = proc.stderr
-    lufs_match = re.findall(r"I:\s+(-?\d+(?:\.\d+)?)\s+LUFS", text)
-    lra_match = re.findall(r"LRA:\s+(-?\d+(?:\.\d+)?)\s+LU", text)
-    peak_match = re.findall(r"Peak:\s+(-?\d+(?:\.\d+)?)\s+dBFS", text)
-    if not lufs_match:
-        return {"measured": False, "reason": "ebur128 summary not found"}
-    lufs = float(lufs_match[-1])
-    lra = float(lra_match[-1]) if lra_match else None
-    peak = float(peak_match[-1]) if peak_match else None
-    return {
-        "measured": True,
-        "integrated_lufs": lufs,
-        "lra_lu": lra,
-        "true_peak_dbtp": peak,
-        "lufs_in_target_range": (-14.0 <= lufs <= -9.0),
-        "true_peak_pass": (peak is not None and peak <= -1.0),
-    }
+def verify_single_lyrics(lyrics_dir_or_file: Path, expected_song_id: str | None = None,
+                         audio: Path | None = None, expected_version: str | None = None) -> dict:
+    info = audit_wav(audio) if audio else {}
+    return _verify_lyrics(lyrics_dir_or_file, expected_song_id, info, expected_version)
 
-def verify_single_lyrics(lyrics_dir_or_file: Path, expected_song_id: str | None = None) -> dict:
-    if lyrics_dir_or_file.is_file():
-        siblings = [p for p in lyrics_dir_or_file.parent.glob("*.md") if "lyrics" in p.name.lower()]
+
+def _verify_lyrics(lyrics_dir_or_file, expected_song_id, audio_info, expected_version):
+    folder = lyrics_dir_or_file if lyrics_dir_or_file.is_dir() else lyrics_dir_or_file.parent
+    path = folder / "Lyrics.md" if folder == lyrics_dir_or_file else lyrics_dir_or_file
+    try:
+        siblings = sorted(p.name for p in folder.iterdir()
+                          if "lyrics" in p.name.casefold() and p.suffix.casefold() == ".md")
         if len(siblings) > 1:
-            return {"status": "DUPLICATE_ERROR", "count": len(siblings), "files": sorted(p.name for p in siblings)}
-    if lyrics_dir_or_file.is_dir():
-        matches = sorted(lyrics_dir_or_file.glob("*Lyrics*.md")) + sorted(lyrics_dir_or_file.glob("*lyrics*.md"))
-        unique = list({p.resolve(): p for p in matches}.values())
-        if len(unique) == 0:
-            return {"status": "MISSING", "count": 0, "error": "No Lyrics.md found"}
-        if len(unique) > 1:
-            return {"status": "DUPLICATE_ERROR", "count": len(unique), "files": [p.name for p in unique]}
-        lyrics_path = unique[0]
-    else:
-        lyrics_path = lyrics_dir_or_file
-        if not lyrics_path.exists():
-            return {"status": "MISSING", "count": 0, "error": f"{lyrics_path} not found"}
+            return {"status": "DUPLICATE_ERROR", "count": len(siblings), "files": siblings}
+        if not path.is_file():
+            return {"status": "MISSING", "count": 0}
+        if path.name != "Lyrics.md" or path.is_symlink() or siblings != ["Lyrics.md"]:
+            return {"status": "NEEDS_FIX", "count": len(siblings)}
+        text = path.read_text(encoding="utf-8")
+    except (OSError, ValueError):
+        return {"status": "NEEDS_FIX", "error": "Unreadable lyrics"}
 
-    text = lyrics_path.read_text(encoding="utf-8")
-    has_song_id = bool(re.search(r"CAT-\d{3}", text))
-    song_id_ok = (expected_song_id in text) if expected_song_id else has_song_id
-    has_version = bool(re.search(r"(?i)source_version|version\s*:", text))
-    timestamps = re.findall(r"\[\d{2}:\d{2}(?:\.\d{1,3})?\]", text)
-    uncertain_flags = re.findall(r"\[UNCERTAIN\]|\[TIMING_PENDING\]", text)
+    sections = re.split(r"(?m)^## Timestamped Lyrics$|^(?=\[)", text, maxsplit=1)
+    if len(sections) != 2:
+        return {"status": "NEEDS_FIX", "error": "Missing timestamped lyrics", "count": 1}
+    header, body = sections
+
+    def field(name):
+        values = re.findall(rf"(?m)^(?:- )?{name}:[ \t]*(.*)$", header)
+        return values[0] if len(values) == 1 else ""
+
+    song_id = field("song_id")
+    version = field("source_version")
+    song_ok = bool(re.fullmatch(r"CAT-[0-9]{3}", song_id) and song_id == expected_song_id)
+    version_ok = bool(re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]*", version)
+                      and (expected_version is None or version == expected_version))
+    digest = field("source_sha256")
+    try:
+        datetime.fromisoformat(field("updated_at"))
+    except ValueError:
+        return {"status": "NEEDS_FIX", "error": "Missing or invalid updated_at", "count": 1}
+    audio_ok = bool(re.fullmatch(r"[0-9a-f]{64}", digest) and digest == audio_info.get("sha256"))
+
+    lines = [line for line in body.splitlines() if line.strip()]
+    duration = audio_info.get("duration_sec", 0)
+    timestamp_count = 0
+    for line in lines:
+        match = re.fullmatch(r"\[([0-9]{2}):([0-5][0-9])\.([0-9]{2})\] +\S.*", line)
+        if match:
+            minutes, seconds, fraction = map(int, match.groups())
+            if minutes * 60 + seconds + fraction / 100 < duration:
+                timestamp_count += 1
+    flags = re.findall(r"\[UNCERTAIN\]|\[TIMING_PENDING\]", text)
+    valid = (song_ok and version_ok and audio_ok and "wav_error" not in audio_info and lines and not flags
+             and len(lines) == timestamp_count and field("lyrics_status") in {"DRAFT", "VERIFIED", "COMPLETE"})
     return {
-        "status": "VERIFIED" if (song_id_ok and has_version and timestamps) else "NEEDS_FIX",
-        "file": str(lyrics_path.name),
+        "status": "VERIFIED" if valid else "NEEDS_FIX",
+        "file": path.name,
         "count": 1,
-        "has_song_id": song_id_ok,
-        "has_source_version": has_version,
-        "timestamp_count": len(timestamps),
-        "uncertain_flag_count": len(uncertain_flags),
+        "has_song_id": song_ok,
+        "has_source_version": version_ok,
+        "source_hash_matches": audio_ok,
+        "timestamp_count": timestamp_count,
+        "uncertain_flag_count": len(flags),
         "generated_duplicate": False,
     }
 
 def audit_wav(wav_path: Path) -> dict:
-    if not wav_path.exists():
-        return {"exists": False, "error": f"{wav_path} not found"}
-    info = {
-        "exists": True,
-        "file": wav_path.name,
-        "suffix": wav_path.suffix.lower(),
-        "size_bytes": wav_path.stat().st_size,
-        "sha256": sha256_file(wav_path),
-    }
-    if wav_path.suffix.lower() == ".wav":
-        try:
-            properties = read_wav_properties(wav_path)
-            if properties is None:
-                info["wav_error"] = "not a readable WAV file"
-            else:
-                info.update(properties)
-        except Exception as exc:
-            info["wav_error"] = str(exc)
-        info["loudness"] = measure_ebur128(wav_path)
+    report = analyze_wav(wav_path)
+    info = {"exists": wav_path.is_file(), "file": wav_path.name, "suffix": wav_path.suffix.lower()}
+    if info["exists"]:
+        info["size_bytes"] = wav_path.stat().st_size
+    for field in ("sha256", "channels", "sample_rate_hz", "bit_depth", "duration_sec"):
+        if field in report:
+            info[field] = report.pop(field)
+    if not report["measured"]:
+        info["wav_error"] = report["reason"]
+    else:
+        report["lufs_in_target_range"] = report["lufs_pass"]
+    info["loudness"] = report
     return info
 
 def main():
@@ -104,12 +98,14 @@ def main():
     ap.add_argument("--audio", required=True)
     ap.add_argument("--lyrics", required=True)
     ap.add_argument("--song-id", default=None)
+    ap.add_argument("--source-version")
     args = ap.parse_args()
+    audio = audit_wav(Path(args.audio))
     out = {
         "agent": "COS",
         "mode": "verify_only_no_duplicate_lyrics",
-        "audio": audit_wav(Path(args.audio)),
-        "lyrics": verify_single_lyrics(Path(args.lyrics), args.song_id),
+        "audio": audio,
+        "lyrics": _verify_lyrics(Path(args.lyrics), args.song_id, audio, args.source_version),
         "hit_scoring_performed": False,
     }
     print(json.dumps(out, indent=2))

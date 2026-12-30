@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Validate PRIM8 handoff receipts (schema, idempotency, exact-version approval lock, secret scan)."""
 import json
+import owner_gate
 import re
 import sys
 from pathlib import Path
@@ -63,11 +64,12 @@ def validate_handoff(receipt: Dict, seen_task_ids: Set[str] | None = None) -> Tu
     if not isinstance(receipt, dict):
         return False, ["Receipt must be a JSON object"]
 
+    errors.extend(scan_for_secrets(receipt))
     for field in REQUIRED_FIELDS:
         if field not in receipt:
             errors.append(f"Missing required field: {field}")
 
-    if errors:
+    if any(field not in receipt for field in REQUIRED_FIELDS):
         return False, errors
 
     for field in ID_FIELDS:
@@ -79,6 +81,10 @@ def validate_handoff(receipt: Dict, seen_task_ids: Set[str] | None = None) -> Tu
     for field in STRING_FIELDS:
         if not isinstance(receipt[field], str):
             errors.append(f"{field} must be a string")
+
+    for field in ("action", "destination"):
+        if field in receipt and (not isinstance(receipt[field], str) or not receipt[field].strip()):
+            errors.append(f"{field} must be a nonempty string")
 
     task_id = receipt["task_id"]
     if seen_task_ids is not None and isinstance(task_id, str) and task_id in seen_task_ids:
@@ -95,31 +101,59 @@ def validate_handoff(receipt: Dict, seen_task_ids: Set[str] | None = None) -> Tu
     if not isinstance(approval, dict) or not is_one_of(approval.get("status"), VALID_APPROVAL_STATUSES):
         errors.append("Invalid approval object or status")
     else:
-        if approval.get("required") and receipt["status"] == "COMPLETE" and approval.get("status") != "APPROVED":
-            errors.append("Cannot mark COMPLETE when required approval is not APPROVED")
-        if approval.get("status") == "APPROVED":
-            if approval.get("approved_by") != "Jacob":
-                errors.append("Approval must be granted by Jacob (not an agent)")
-            # Exact-version lock check
-            digest = approval.get("approved_sha256")
-            refs = receipt.get("output_refs")
-            if not isinstance(digest, str) or not re.fullmatch(r"[0-9a-fA-F]{64}", digest):
-                errors.append("Approval must include a valid approved_sha256")
-            elif not isinstance(refs, list) or not any(
-                isinstance(ref, dict)
-                and isinstance(ref.get("path"), str) and ref["path"].strip()
-                and isinstance(ref.get("sha256"), str) and ref["sha256"].lower() == digest.lower()
-                for ref in refs
+        state = approval["status"]
+        gate = approval.get("gate")
+        terminal = receipt["status"] in ("APPROVED", "COMPLETE")
+        refs = receipt["output_refs"]
+        if approval.get("required") is False:
+            if (state != "NOT_REQUIRED" or gate is not None or receipt.get("gate") is not None
+                    or receipt.get("action") != "internal_handoff" or receipt["status"] == "APPROVED"
+                    or any(v is not None for k, v in approval.items() if k.startswith("approved_"))):
+                errors.append("Only ungated internal handoffs may use NOT_REQUIRED")
+        elif (not is_one_of(gate, owner_gate.GATES) or state == "NOT_REQUIRED"
+              or receipt.get("gate", gate) != gate or (terminal and state != "APPROVED")):
+            errors.append("Invalid gate or approval state")
+        if (is_one_of(gate, owner_gate.GATES) and "action" in receipt
+                and not is_one_of(receipt["action"], owner_gate.GATES[gate])):
+            errors.append("Action does not match approval gate")
+        if state == "APPROVED" or receipt["status"] == "COMPLETE":
+            if not isinstance(refs, list) or not refs or not all(
+                isinstance(ref, dict) and all(isinstance(ref.get(k), str) and ref[k].strip()
+                                              for k in ("path", "version", "sha256"))
+                and re.fullmatch("[0-9a-f]{64}", ref["sha256"]) for ref in refs
             ):
-                errors.append("Approval INVALIDATED: no named output matches approved_sha256")
+                errors.append("Expected versioned output with valid SHA-256")
+            elif state == "APPROVED" and gate == "G2":
+                sources = receipt["source_refs"]
+                if (len(refs) != 2 or not isinstance(sources, list) or len(sources) != 2
+                        or not all(isinstance(r, dict) for r in sources)
+                        or not owner_gate.g2_authorized(
+                            approval, receipt["sender"], receipt.get("action"), receipt["song_id"],
+                            refs[0]["version"], sources[0].get("path"), refs[0]["sha256"],
+                            sources[1].get("path"), receipt.get("destination"),
+                            refs[1]["path"] if receipt.get("action") == "file_master" else None,
+                            receipt=receipt)):
+                    errors.append("Missing authenticated G2 decision or mismatched master and lyrics")
+            elif state == "APPROVED":
+                ref = refs[0]
+                if len(refs) != 1 or not owner_gate.authorized(
+                    approval, gate, receipt["song_id"], ref.get("path"), ref["version"], ref["sha256"],
+                    receipt.get("action"), receipt.get("destination")
+                ):
+                    errors.append("Missing authenticated owner decision for exact output and action")
+            if not receipt["checks_performed"] or receipt["blockers"] or receipt["missing_inputs"]:
+                errors.append("Verified output with no outstanding blockers required")
+        if state == "APPROVED" and not re.fullmatch("[0-9a-f]{64}", str(approval.get("approved_sha256"))):
+            errors.append("Approval must include a valid approved_sha256")
 
     ack = receipt["acknowledgment"]
     if not isinstance(ack, dict) or not is_one_of(ack.get("state"), VALID_ACK_STATES):
         errors.append("Invalid acknowledgment object or state")
     elif receipt["status"] == "COMPLETE" and ack.get("state") != "ACCEPTED":
         errors.append("Cannot mark COMPLETE before receiver acknowledgment is ACCEPTED")
+    elif ack["state"] == "ACCEPTED" and ack.get("by") != receipt["receiver"]:
+        errors.append("Acknowledgment must be by the receiver")
 
-    errors.extend(scan_for_secrets(receipt))
     return (len(errors) == 0), errors
 
 def main():
@@ -127,10 +161,13 @@ def main():
         print("Usage: python3 validate_handoff.py <receipt.json>", file=sys.stderr)
         sys.exit(2)
     path = Path(sys.argv[1])
-    data = json.loads(path.read_text(encoding="utf-8"))
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError, RecursionError):
+        sys.exit("Invalid or unreadable receipt")
     ok, errs = validate_handoff(data)
     if ok:
-        print(f"PASS: {path.name} is valid.")
+        print(f"PASS: {path.name} passed local checks only. No action authorized.")
         sys.exit(0)
     print(f"FAIL: {path.name}")
     for e in errs:

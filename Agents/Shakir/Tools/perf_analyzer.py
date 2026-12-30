@@ -1,8 +1,26 @@
 #!/usr/bin/env python3
 """Honest social analytics analyzer — blank != zero, never fabricate missing retention."""
+import argparse
 import json
+from pathlib import Path
+import math
 
 def analyze_posts(posts: list[dict]) -> dict:
+    invalid = {"status": "INVALID", "posts_analyzed": 0}
+    if not isinstance(posts, list):
+        return invalid
+    for i, post in enumerate(posts):
+        if not isinstance(post, dict):
+            return {**invalid, "index": i}
+        for key in ("views", "likes", "avg_watch_sec", "completion_rate"):
+            value = post.get(key)
+            if value is None:
+                continue
+            if (type(value) not in (int, float) or not 0 <= value <= 2**63 - 1
+                    or not math.isfinite(value)
+                    or (key in ("views", "likes") and int(value) != value)
+                    or (key == "completion_rate" and value > 100)):
+                return {**invalid, "index": i, "field": key}
     if not posts:
         return {"status": "NO_DATA", "posts_analyzed": 0}
     all_views = []
@@ -28,7 +46,7 @@ def analyze_posts(posts: list[dict]) -> dict:
             "views": views,
             "likes": likes,
             "like_rate_pct": like_rate,
-            "retention_status": "UNAVAILABLE" if p.get("avg_watch_sec") is None else "MEASURED",
+            "retention_status": "UNAVAILABLE" if p.get("avg_watch_sec") is None or p.get("completion_rate") is None else "MEASURED",
         })
     paired_views = sum(views for views, _ in paired)
     paired_likes = sum(likes for _, likes in paired)
@@ -43,4 +61,12 @@ def analyze_posts(posts: list[dict]) -> dict:
     }
 
 if __name__ == "__main__":
-    print(json.dumps({"tool": "shakir_perf_analyzer", "status": "ready"}))
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("posts", type=Path, help="JSON array of post metrics")
+    args = parser.parse_args()
+    try:
+        result = analyze_posts(json.loads(args.posts.read_text(encoding="utf-8")))
+    except (OSError, ValueError, RecursionError):
+        parser.error("Cannot read posts JSON")
+    print(json.dumps(result))
+    raise SystemExit(1 if result["status"] == "INVALID" else 0)
