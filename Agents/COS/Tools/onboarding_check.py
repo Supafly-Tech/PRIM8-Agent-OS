@@ -92,8 +92,16 @@ def check_accounts(state: dict | None = None) -> dict:
     }
 
 def main():
-    state_path = Path(sys.argv[1]) if len(sys.argv) > 1 else None
-    state = json.loads(state_path.read_text(encoding="utf-8")) if state_path and state_path.exists() else {}
+    state_path = sys.argv[1] if len(sys.argv) > 1 else None
+    try:
+        state = {} if state_path is None else json.loads(Path(state_path).read_text(encoding="utf-8"))
+        if not isinstance(state, dict) or not isinstance(state.get("connections", {}), dict):
+            raise ValueError
+        if any(not isinstance(record, dict) for record in state.get("connections", {}).values()):
+            raise ValueError
+    except (OSError, ValueError, RecursionError):
+        print(json.dumps({"status": "UNAVAILABLE", "error": "Cannot read a valid account state"}))
+        raise SystemExit(1)
     report = check_accounts(state)
     print(json.dumps(report, indent=2))
     sys.exit(1 if report["secrets_detected"] else 0)

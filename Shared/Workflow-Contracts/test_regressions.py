@@ -182,12 +182,14 @@ class SafetyTests(unittest.TestCase):
 
     def test_isolated_entry_points(self):
         lyrics = self.root / "Lyrics.md"
-        lyrics.write_text("song_id: CAT-001\nsource_version: v01\n[00:00.00] Test")
+        lyrics.write_text("song_id: CAT-001\nsource_version: v01\n"
+                          f"source_sha256: {cm.sha256_file(self.wav)}\nlyrics_status: DRAFT\n"
+                          "updated_at: 2026-01-01T00:00:00Z\n[00:00.00] Test")
         batch = self.root / "batch.json"
         batch.write_text(json.dumps({"posts": [dict(platform=p, aspect_ratio="vertical", caption="#OutNow")
                                                for p in pipeline.campaign_validator.REQUIRED_PLATFORMS]}))
         for name, script, args, code in (
-            ("COS", "audio_meta_audit", ["--audio", self.wav, "--lyrics", lyrics], 0),
+            ("COS", "audio_meta_audit", ["--audio", self.wav, "--lyrics", lyrics, "--song-id", "CAT-001"], 0),
             ("Dre", "audio_qc", ["--input", self.wav], 0),
             ("Dre", "master_export_gate", [], 1),
             ("Shakir", "campaign_validator", [batch], 1),

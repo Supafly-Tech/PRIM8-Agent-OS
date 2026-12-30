@@ -50,8 +50,17 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--cos-state", default=None)
     args = ap.parse_args()
-    cos_state = json.loads(Path(args.cos_state).read_text(encoding="utf-8")) if args.cos_state and Path(args.cos_state).exists() else {}
-    print(json.dumps(check_with_reuse(cos_state), indent=2))
+    state_path = args.cos_state
+    try:
+        state = {} if state_path is None else json.loads(Path(state_path).read_text(encoding="utf-8"))
+        if not isinstance(state, dict) or not isinstance(state.get("connections", {}), dict):
+            raise ValueError
+        if any(not isinstance(record, dict) for record in state.get("connections", {}).values()):
+            raise ValueError
+    except (OSError, ValueError, RecursionError):
+        print(json.dumps({"status": "UNAVAILABLE", "error": "Cannot read a valid account state"}))
+        raise SystemExit(1)
+    print(json.dumps(check_with_reuse(state), indent=2))
 
 if __name__ == "__main__":
     main()

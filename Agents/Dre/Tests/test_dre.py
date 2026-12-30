@@ -82,6 +82,8 @@ class TestDre(unittest.TestCase):
     def test_lyrics_first_write_no_backup_and_each_rewrite_keeps_its_own(self):
         with tempfile.TemporaryDirectory() as td:
             d = Path(td)
+            make_wav(d / "src.wav", sec=2)
+
             def write(version):
                 return lmg.generate_lyrics_md(
                     d, "CAT-099", "Test Track", d / "src.wav", version,
@@ -100,7 +102,7 @@ class TestDre(unittest.TestCase):
 
             # Backups must not count as a second lyrics file for COS
             for target in (d, d / "Lyrics.md"):
-                cos = audio_meta_audit.verify_single_lyrics(target, "CAT-099")
+                cos = audio_meta_audit.verify_single_lyrics(target, "CAT-099", d / "src.wav", "v03")
                 self.assertEqual(cos["status"], "VERIFIED")
                 self.assertEqual(cos["count"], 1)
 

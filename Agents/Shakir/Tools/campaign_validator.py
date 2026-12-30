@@ -128,4 +128,4 @@ if __name__ == "__main__":
             ok, errs = False, ["Invalid or inaccessible batch"]
         print(json.dumps({"pass": ok, "errors": errs, "local_checks_only": True, "authorized": False}, indent=2))
         sys.exit(0 if ok else 1)
-    print(json.dumps({"tool": "shakir_campaign_validator", "status": "ready"}))
+    sys.exit("Usage: python3 campaign_validator.py BATCH.json")

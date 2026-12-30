@@ -13,5 +13,5 @@
 ## Startup & Knowledge Routing
 1. Load `Knowledge/niko_brand_and_audience.md` and `Knowledge/connected_accounts_reuse.md`.
 2. On first-run onboarding: run `python3 Agents/Shakir/Tools/onboarding_check.py --cos-state Agents/COS/Memory/task_state.json`.
-3. Before presenting any draft batch: run `python3 Agents/Shakir/Tools/campaign_validator.py`.
-4. For analytics reviews: run `python3 Agents/Shakir/Tools/perf_analyzer.py`.
+3. Before presenting any draft batch: run `python3 Agents/Shakir/Tools/campaign_validator.py BATCH.json`.
+4. For analytics reviews: run `python3 Agents/Shakir/Tools/perf_analyzer.py POSTS.json` (JSON array of post metrics).

@@ -4,44 +4,77 @@ import argparse
 import json
 import re
 import sys
+from datetime import datetime
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from audio_qc import analyze_wav
 
 
-def verify_single_lyrics(lyrics_dir_or_file: Path, expected_song_id: str | None = None) -> dict:
-    if lyrics_dir_or_file.is_file():
-        siblings = [p for p in lyrics_dir_or_file.parent.glob("*.md") if "lyrics" in p.name.lower()]
-        if len(siblings) > 1:
-            return {"status": "DUPLICATE_ERROR", "count": len(siblings), "files": sorted(p.name for p in siblings)}
-    if lyrics_dir_or_file.is_dir():
-        matches = sorted(lyrics_dir_or_file.glob("*Lyrics*.md")) + sorted(lyrics_dir_or_file.glob("*lyrics*.md"))
-        unique = list({p.resolve(): p for p in matches}.values())
-        if len(unique) == 0:
-            return {"status": "MISSING", "count": 0, "error": "No Lyrics.md found"}
-        if len(unique) > 1:
-            return {"status": "DUPLICATE_ERROR", "count": len(unique), "files": [p.name for p in unique]}
-        lyrics_path = unique[0]
-    else:
-        lyrics_path = lyrics_dir_or_file
-        if not lyrics_path.exists():
-            return {"status": "MISSING", "count": 0, "error": f"{lyrics_path} not found"}
+def verify_single_lyrics(lyrics_dir_or_file: Path, expected_song_id: str | None = None,
+                         audio: Path | None = None, expected_version: str | None = None) -> dict:
+    info = audit_wav(audio) if audio else {}
+    return _verify_lyrics(lyrics_dir_or_file, expected_song_id, info, expected_version)
 
-    text = lyrics_path.read_text(encoding="utf-8")
-    has_song_id = bool(re.search(r"CAT-\d{3}", text))
-    song_id_ok = (expected_song_id in text) if expected_song_id else has_song_id
-    has_version = bool(re.search(r"(?i)source_version|version\s*:", text))
-    timestamps = re.findall(r"\[\d{2}:\d{2}(?:\.\d{1,3})?\]", text)
-    uncertain_flags = re.findall(r"\[UNCERTAIN\]|\[TIMING_PENDING\]", text)
+
+def _verify_lyrics(lyrics_dir_or_file, expected_song_id, audio_info, expected_version):
+    folder = lyrics_dir_or_file if lyrics_dir_or_file.is_dir() else lyrics_dir_or_file.parent
+    path = folder / "Lyrics.md" if folder == lyrics_dir_or_file else lyrics_dir_or_file
+    try:
+        siblings = sorted(p.name for p in folder.iterdir()
+                          if "lyrics" in p.name.casefold() and p.suffix.casefold() == ".md")
+        if len(siblings) > 1:
+            return {"status": "DUPLICATE_ERROR", "count": len(siblings), "files": siblings}
+        if not path.is_file():
+            return {"status": "MISSING", "count": 0}
+        if path.name != "Lyrics.md" or path.is_symlink() or siblings != ["Lyrics.md"]:
+            return {"status": "NEEDS_FIX", "count": len(siblings)}
+        text = path.read_text(encoding="utf-8")
+    except (OSError, ValueError):
+        return {"status": "NEEDS_FIX", "error": "Unreadable lyrics"}
+
+    sections = re.split(r"(?m)^## Timestamped Lyrics$|^(?=\[)", text, maxsplit=1)
+    if len(sections) != 2:
+        return {"status": "NEEDS_FIX", "error": "Missing timestamped lyrics", "count": 1}
+    header, body = sections
+
+    def field(name):
+        values = re.findall(rf"(?m)^(?:- )?{name}:[ \t]*(.*)$", header)
+        return values[0] if len(values) == 1 else ""
+
+    song_id = field("song_id")
+    version = field("source_version")
+    song_ok = bool(re.fullmatch(r"CAT-[0-9]{3}", song_id) and song_id == expected_song_id)
+    version_ok = bool(re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]*", version)
+                      and (expected_version is None or version == expected_version))
+    digest = field("source_sha256")
+    try:
+        datetime.fromisoformat(field("updated_at"))
+    except ValueError:
+        return {"status": "NEEDS_FIX", "error": "Missing or invalid updated_at", "count": 1}
+    audio_ok = bool(re.fullmatch(r"[0-9a-f]{64}", digest) and digest == audio_info.get("sha256"))
+
+    lines = [line for line in body.splitlines() if line.strip()]
+    duration = audio_info.get("duration_sec", 0)
+    timestamp_count = 0
+    for line in lines:
+        match = re.fullmatch(r"\[([0-9]{2}):([0-5][0-9])\.([0-9]{2})\] +\S.*", line)
+        if match:
+            minutes, seconds, fraction = map(int, match.groups())
+            if minutes * 60 + seconds + fraction / 100 < duration:
+                timestamp_count += 1
+    flags = re.findall(r"\[UNCERTAIN\]|\[TIMING_PENDING\]", text)
+    valid = (song_ok and version_ok and audio_ok and "wav_error" not in audio_info and lines and not flags
+             and len(lines) == timestamp_count and field("lyrics_status") in {"DRAFT", "VERIFIED", "COMPLETE"})
     return {
-        "status": "VERIFIED" if (song_id_ok and has_version and timestamps) else "NEEDS_FIX",
-        "file": str(lyrics_path.name),
+        "status": "VERIFIED" if valid else "NEEDS_FIX",
+        "file": path.name,
         "count": 1,
-        "has_song_id": song_id_ok,
-        "has_source_version": has_version,
-        "timestamp_count": len(timestamps),
-        "uncertain_flag_count": len(uncertain_flags),
+        "has_song_id": song_ok,
+        "has_source_version": version_ok,
+        "source_hash_matches": audio_ok,
+        "timestamp_count": timestamp_count,
+        "uncertain_flag_count": len(flags),
         "generated_duplicate": False,
     }
 
@@ -65,12 +98,14 @@ def main():
     ap.add_argument("--audio", required=True)
     ap.add_argument("--lyrics", required=True)
     ap.add_argument("--song-id", default=None)
+    ap.add_argument("--source-version")
     args = ap.parse_args()
+    audio = audit_wav(Path(args.audio))
     out = {
         "agent": "COS",
         "mode": "verify_only_no_duplicate_lyrics",
-        "audio": audit_wav(Path(args.audio)),
-        "lyrics": verify_single_lyrics(Path(args.lyrics), args.song_id),
+        "audio": audio,
+        "lyrics": _verify_lyrics(Path(args.lyrics), args.song_id, audio, args.source_version),
         "hit_scoring_performed": False,
     }
     print(json.dumps(out, indent=2))

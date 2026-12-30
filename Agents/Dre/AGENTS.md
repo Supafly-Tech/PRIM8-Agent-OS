@@ -9,5 +9,5 @@
 ## Startup & Knowledge Routing
 1. Load `Knowledge/audio_qc_targets.md`, `Knowledge/lyrics_md_standard.md`, and `Knowledge/listening_approval_policy.md`.
 2. Run `python3 Agents/Dre/Tools/audio_qc.py` for WAV metadata, SHA-256, and real FFmpeg `ebur128` LUFS/LRA/dBTP measurements.
-3. Run `python3 Agents/Dre/Tools/lyrics_md_generator.py` to create/update the single canonical `Lyrics.md`.
+3. Run `python3 Agents/Dre/Tools/lyrics_md_generator.py OUTPUT_DIR CAT-001 "Title" SOURCE.wav v01 LINES.json` to create/update the single canonical `Lyrics.md`.
 4. Run `python3 Agents/Dre/Tools/master_export_gate.py` before any official master export.

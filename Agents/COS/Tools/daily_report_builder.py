@@ -54,7 +54,16 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--ledger", required=True)
     args = ap.parse_args()
-    data = json.loads(Path(args.ledger).read_text(encoding="utf-8"))
+    try:
+        data = json.loads(Path(args.ledger).read_text(encoding="utf-8"))
+        fields = ("tasks", "visibility_gaps", "owner_decisions_pending")
+        if not isinstance(data, dict) or any(not isinstance(data.get(k, []), list) for k in fields):
+            raise ValueError
+        for task in data.get("tasks", []):
+            if not isinstance(task, dict) or not isinstance(task.get("status"), str):
+                raise ValueError
+    except (OSError, ValueError, RecursionError):
+        ap.error("Cannot read a valid task ledger")
     print(build_report(data))
 
 if __name__ == "__main__":

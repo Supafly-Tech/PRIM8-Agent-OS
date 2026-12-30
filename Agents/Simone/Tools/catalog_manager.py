@@ -201,4 +201,4 @@ def file_approved_outputs(ledger: dict, song_id: str, master_wav: Path, lyrics_m
     return {"status": "ACCEPTED", **entry}
 
 if __name__ == "__main__":
-    print(json.dumps({"tool": "simone_catalog_manager", "status": "ready"}))
+    print(json.dumps({"usage": "Call intake_song(ledger, task_id, title, source_file, catalog_root) from Python. See Simone/AGENTS.md."}))

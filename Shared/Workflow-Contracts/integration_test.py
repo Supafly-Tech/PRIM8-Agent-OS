@@ -73,8 +73,8 @@ class TestIntegrationAndPortability(unittest.TestCase):
             self.assertFalse(qc["official_export_allowed"])
 
             lyr = lmg.generate_lyrics_md(
-                d / "DreWork", song_id, "Fixture Signal", src, "v01",
-                [{"timestamp": "00:00.50", "text": "Synthetic test lyric", "uncertain_word": True}],
+                d / "DreWork", song_id, "Fixture Signal", cand, "v01",
+                [{"timestamp": "00:00.20", "text": "Synthetic test lyric"}],
             )
             self.assertEqual(lyr["filename"], "Lyrics.md")
 
@@ -148,7 +148,8 @@ class TestIntegrationAndPortability(unittest.TestCase):
             self.assertEqual(approval, synthetic_decision.return_value)
 
             # 7. COS verifies filed master + single Lyrics.md (never generates duplicate)
-            cos_lyr = audio_meta_audit.verify_single_lyrics(Path(filed["lyrics_dest"]).parent, song_id)
+            cos_lyr = audio_meta_audit.verify_single_lyrics(
+                Path(filed["lyrics_dest"]).parent, song_id, Path(filed["master_dest"]), "v01")
             self.assertEqual(cos_lyr["status"], "VERIFIED")
             self.assertEqual(cos_lyr["count"], 1)
             self.assertFalse(cos_lyr["generated_duplicate"])

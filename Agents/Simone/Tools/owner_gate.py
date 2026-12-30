@@ -18,7 +18,7 @@ def authenticated_decision(*, actor=None, action=None):
 
 
 def authorized(approval, gate, song_id, asset_path, version, sha256, action, destination, **extra):
-    if gate == "G2":
+    if not isinstance(approval, dict) or not isinstance(gate, str) or gate == "G2":
         return False  # G2 always requires the complete two-asset contract.
     binding = dict(song_id=song_id, asset_path=asset_path, version=version, sha256=sha256,
                    action=action, destination=destination, scope=approval.get("approved_scope"), **extra)

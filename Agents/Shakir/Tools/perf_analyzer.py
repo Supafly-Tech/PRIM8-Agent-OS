@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 """Honest social analytics analyzer — blank != zero, never fabricate missing retention."""
+import argparse
 import json
+from pathlib import Path
 import math
 
 def analyze_posts(posts: list[dict]) -> dict:
@@ -59,4 +61,12 @@ def analyze_posts(posts: list[dict]) -> dict:
     }
 
 if __name__ == "__main__":
-    print(json.dumps({"tool": "shakir_perf_analyzer", "status": "ready"}))
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("posts", type=Path, help="JSON array of post metrics")
+    args = parser.parse_args()
+    try:
+        result = analyze_posts(json.loads(args.posts.read_text(encoding="utf-8")))
+    except (OSError, ValueError, RecursionError):
+        parser.error("Cannot read posts JSON")
+    print(json.dumps(result))
+    raise SystemExit(1 if result["status"] == "INVALID" else 0)
