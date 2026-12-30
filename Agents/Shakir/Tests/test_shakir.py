@@ -184,6 +184,15 @@ class TestShakir(unittest.TestCase):
             self.assertFalse(ok, repr(caption))
             self.assertIn("contains a link that has not been verified", errs[0])
 
+    def test_everyday_wording_is_not_a_link_or_release_claim(self):
+        for caption in ("New track soon.No rush", "Stay tuned.so close", "Working on it.me and the crew",
+                        "mixed in audacity 4.0.it slaps", "Watch now", "I just dropped my phone"):
+            ok, errs = self._check(caption)
+            self.assertTrue(ok, f"{caption}: {errs}")
+        for caption in ("Just dropped!", "just dropped my new single", "just dropped the video",
+                        "bit.ly", "distrokid.co", "site.so/niko"):
+            self.assertFalse(self._check(caption)[0], caption)
+
     def test_campaign_batch_template_passes(self):
         template = Path(__file__).resolve().parents[1] / "Templates/campaign_batch_template.json"
         ok, errs = campaign_validator.validate_batch(json.loads(template.read_text(encoding="utf-8")))

@@ -14,15 +14,20 @@ LINK_RE = re.compile(r"""(?ix)
   | (?<![^\W_]|-) (?<![^\W_]\.)
     (?: (?:[^\W_]|-) [\w-]* \. )+
     (?: com|net|org|music|link|app|live|studio|audio|stream|online|site|xyz|social|bio|info|art|club|store|cloud
-      | (?!md\b|js\b|py\b)[a-z]{2}
+      # Short endings that are also words (it, me, so, no) need a path to count as a link.
+      | (?:ca|co|ee|fi|fm|gg|io|ly|tv|uk)
+      | (?!md\b|js\b|py\b)[a-z]{2}(?=/|\#|\?\w|:\d)
       | (?!and/|wav/|mp3/|flac/|txt/|json/|md/|pdf/|png/|jpg/)[a-z]{3,}(?=/) )
     (?![^\W_]|-|\.[^\W_]) (?:[/?\#:][^\s<>"']*)?
   | (?:[\w-]+\.)+(?:com|net|org|link|ee|fi|be|fm|io|co|to)(?:(?-i:[A-Z])[a-z]+|listen|stream|now|today|click|follow|go)
 """)
 LIVE_CLAIM_RE = re.compile(r"""(?ix) \b (?:
-    out\W*(?:right\W*)?(?:now|today|everywhere) | (?:listen|stream|streaming|watch)\W*now
+    out\W*(?:right\W*)?(?:now|today|everywhere) | (?:listen|stream|streaming)\W*now
   | now\W*(?:streaming|available|live) | available\W*(?:now|today|everywhere|on)
-  | drops\W*(?:today|tonight|tomorrow) | just\W*dropped | pre\W*save(?:\W*(?:now|today))?
+  | drops\W*(?:today|tonight|tomorrow) 
+  # "just dropped my phone" is not a release; "just dropped my new single" is.
+  | just\W*dropped(?!\W+(?:my|a|an|the)\b
+      (?!(?:\W+\w+){0,2}?\W+(?:single|song|album|track|ep|mixtape|video|record|music|joint)\b)) | pre\W*save(?:\W*(?:now|today))?
   | (?:single|song|album|track)\W*is\W*(?:live|out)
 ) \b""")
 

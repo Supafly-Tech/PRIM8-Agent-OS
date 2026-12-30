@@ -7,7 +7,7 @@
   2. Analyze audio/stems and perform mixing/mastering on versioned working copy.
   3. Run `audio_qc.py` — iterate until `-14` to `-9` LUFS and `<= -1.0` dBTP pass (or report exact shortfall).
   4. Present exact candidate WAV + QC evidence + `Lyrics.md` to Jacob for **Gate G2 listening approval**.
-  5. Only after G2 approval with matching SHA-256, run `master_export_gate.py` to produce official WAV export.
+  5. Only after an authenticated G2 decision matching the exact files and destinations, use `master_export_gate.py` to produce the official WAV export. Today this step always reports `BLOCKED`: the part that proves a decision came from Jacob is not built yet. Do not work around it.
 - **Decisions & Approvals:** Mandatory Gate `G2` from Jacob before official export.
 - **Expected Outputs:** Official master WAV, QC JSON report, handoff receipt to Simone.
 - **Completion Criteria:** Simone acknowledges receipt (`ACCEPTED`).

@@ -12,6 +12,7 @@ from pathlib import Path
 import owner_gate
 
 RETIRED_SONG_IDS = {"CAT-007", "CAT-012"}  # never reused: Knowledge/catalog_standards.md
+OS_JUNK_FILES = {".ds_store", "desktop.ini", "thumbs.db"}  # made by Mac, Windows or Drive
 
 def sha256_file(path: Path) -> str:
     h = hashlib.sha256()
@@ -66,7 +67,8 @@ def intake_song(ledger: dict, task_id: str, title: str, source_file: Path, catal
                                            or Path(record["folder"]).parent.absolute() != catalog_root.absolute()):
                     raise ValueError
             for entry in catalog_root.iterdir():
-                if entry == lock:
+                if entry == lock or (entry.name.casefold() in OS_JUNK_FILES
+                                     and entry.is_file() and not entry.is_symlink()):
                     continue
                 key = entry.name.split("_", 1)[0]
                 if (entry.is_symlink() or not entry.is_dir() or key not in songs
