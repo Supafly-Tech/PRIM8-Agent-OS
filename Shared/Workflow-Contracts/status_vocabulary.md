@@ -11,7 +11,7 @@ Completion rule: A task may only be marked `COMPLETE` after verified output **an
 
 ## Local validation and approval
 
-An accepted acknowledgment must name the receiver. Acceptance requires at least one output. Completion also needs versioned, hashed outputs, recorded checks and no open blockers or missing inputs. File checks require an allowed root and reject listed paths that resolve outside it, missing or changed files, duplicate output paths, and a different song or version. It cannot establish who sent an acknowledgment or that a remote output exists.
+An accepted acknowledgment must name the receiver. Acceptance requires at least one output. Completion also needs versioned, hashed outputs, recorded checks and no open blockers or missing inputs. File checks require an allowed root and reject listed paths that resolve outside it, missing or changed files, zero-byte outputs, duplicate output paths, and a different song or version (including an explicit conflicting JSON output version). It cannot establish who sent an acknowledgment or that a remote output exists.
 
 ### Receiving a handoff
 
@@ -23,7 +23,7 @@ The receiver, never the sender, does this before accepting:
    python3 Shared/Workflow-Contracts/validate_handoff.py RECEIPT.json --allowed-root /path/to/assigned-test-root --song-id CAT-101 --version v02 --report checks/RECEIVER_TASK-ID.json
    ```
 
-   `--report` saves your check record from what the checker computed on this run, including each file's recorded and computed fingerprint. Keep that file as your record. Never type a result, fingerprint match or check time yourself, and never write a helper that stores a fixed PASS. An existing record is not overwritten, so use a new name for each run. Use the same option for your run after accepting.
+   `--report` saves your check record from what the checker computed on this run, including each file's recorded and computed fingerprint. Keep that file as your record. Never type a result, fingerprint match or check time yourself, and never write a helper that stores a fixed PASS. The report must be inside the assigned root. It records the hashes computed by validation itself, not a second read. A missing computed hash means the validator did not read that file. An existing record is not overwritten, so use a new name for each run. Use the same option for your run after accepting.
 2. If it fails, record `REJECTED` with the reason and leave the work open. The sender corrects it under a new `task_id`.
 3. If it passes, record `ACCEPTED` in your own name, then run the checker again.
 
@@ -33,7 +33,7 @@ Use `action=internal_handoff` with `required=false`, no gate and `status=NOT_REQ
 
 ### Times and public lists
 
-- Read every `timestamp` from the computer clock when you write it. Never type or estimate one. The checker rejects a time more than five seconds ahead of the clock.
+- Read every `timestamp` from the computer clock when you write it. Never type or estimate one. The checker rejects invalid or timezone-free timestamps and a time more than five seconds ahead of the clock. An absent or null acknowledgment time remains allowed by the existing contract; local validation cannot establish whether an otherwise valid timestamp was genuinely read from the clock.
 - A Shakir handoff at Gate `G3` must save `public_disclosures`: a list with one plain line for each thing that would become public, such as the song title, preview audio or cover art. Include every `decisions_for_jacob` line from `campaign_validator.py`. Saying it only in a chat message does not count.
 
 ### G2 receipt fields

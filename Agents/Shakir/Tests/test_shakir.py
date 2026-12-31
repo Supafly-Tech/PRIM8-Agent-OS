@@ -280,6 +280,16 @@ class TestShakir(unittest.TestCase):
         posts[0]["caption"] = "Out Saturday"
         self.assertFalse(campaign_validator.validate_batch(batch, verified_claims=confirmed)[0])
 
+    def test_previously_documented_release_claim_misses(self):
+        # Exact examples preserved in the Dec 30 follow-up plan.
+        for caption in ("Yours on Friday", "The wait ends Friday",
+                        "Set your alarm for midnight Friday",
+                        "Friday can't come soon enough. New music.", "Sale el viernes"):
+            with self.subTest(caption=caption):
+                ok, errs = self._check(caption, {"title": "Glass Harbor"})
+                self.assertFalse(ok, caption)
+                self.assertTrue(any(self.DATE_ERROR in e for e in errs), errs)
+
     def test_mixed_case_title_claims_and_disclosures(self):
         for caption in ("glass harbor. Friday.", "#glassharborfriday", "Glass harbor Friday"):
             with self.subTest(caption=caption):

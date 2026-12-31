@@ -67,6 +67,14 @@ RELEASE_DATE_RE = re.compile(rf"""(?ix) \b (?:
   | (?:\d+|one|two|three|four|five|six|seven|few)\W{{0,9}}(?:hour|day|week)s?\W{{0,9}}(?:left\W{{0,9}})?(?:until|till?)\W{{0,9}}
       (?:the\W{{0,9}})?(?:release|drop|launch|{_NOUN})
 ) \b""")
+# Previously observed missed promotional phrasings, not a general language detector.
+PROMO_DATE_RE = re.compile(rf"""(?ix) \b(?:
+    yours\W{{0,9}}(?:on\W{{0,9}})?{_WHEN}
+  | (?:the\W{{0,9}})?wait\W{{0,9}}ends\W{{0,9}}{_WHEN}
+  | set\W{{0,9}}your\W{{0,9}}alarm\W{{0,9}}for\W{{0,9}}{_WHEN}
+  | {_WHEN}\W{{0,9}}can['’]?t\W{{0,9}}come\W{{0,9}}soon\W{{0,9}}enough\W{{0,9}}new\W{{0,9}}{_NOUN}
+  | sale\W{{0,9}}el\W{{0,9}}(?:lunes|martes|miércoles|miercoles|jueves|viernes|sábado|sabado|domingo)
+)\b""")
 OUT_WHEN_RE = re.compile(rf"(?ix) (?:\b([^\W\d_]+(?:['\u2019][a-z]+)?)[\ \t]{{1,9}}(?:right\ )?)? \b out\W{{0,9}}{_WHEN}")
 STANDALONE_DATE_RE = re.compile(rf"(?ix) \W{{0,9}} (?:{_WHEN}\W{{0,9}}){{1,4}}")
 # "I walked out Friday" and "kicked me out Friday" are not releases. "Dropping" and "coming" out are.
@@ -110,7 +118,7 @@ def title_pattern(title):
 
 def has_release_date_claim(text: str, title=None) -> bool:
     text = unicodedata.normalize("NFKC", text).replace("_", " ")
-    if RELEASE_DATE_RE.search(text):
+    if RELEASE_DATE_RE.search(text) or PROMO_DATE_RE.search(text):
         return True
     if any(not (m[1] and EVERYDAY_OUT_RE.fullmatch(m[1])) for m in OUT_WHEN_RE.finditer(text)):
         return True

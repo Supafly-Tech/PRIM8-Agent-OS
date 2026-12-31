@@ -162,6 +162,21 @@ class TestHandoffFiles(unittest.TestCase):
                 self.receipt["status"] = status
                 self.assertRejected("versioned output")
 
+    def test_zero_byte_output_rejected_even_when_hash_matches(self):
+        empty = self.root / "empty.txt"
+        empty.write_bytes(b"")
+        self.receipt["output_refs"] = [self.ref(empty)]
+        self.assertRejected("empty output")
+
+    def test_json_embedded_version_must_match_output_reference(self):
+        report = self.root / "report.json"
+        report.write_text(json.dumps({"song_id": "CAT-101", "version": "v01"}))
+        self.receipt["output_refs"] = [self.ref(report, "v02")]
+        self.assertRejected("different version", expected_version="v02")
+        report.write_text(json.dumps({"song_id": "CAT-101", "version": "v02"}))
+        self.receipt["output_refs"] = [self.ref(report, "v02")]
+        self.assertTrue(self.check(expected_version="v02")[0])
+
     def test_duplicate_output_path(self):
         self.receipt["output_refs"].append(self.ref(self.wav))
         self.assertRejected("duplicate output path")

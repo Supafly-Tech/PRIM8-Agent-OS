@@ -7,6 +7,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -74,6 +75,19 @@ class TestTimesComeFromTheClock(Base):
                 self.assertFalse(ok)
                 self.assertTrue(any("ahead of the computer clock" in e for e in errs), errs)
 
+    def test_invalid_or_timezone_free_timestamps_fail(self):
+        for place in ("timestamp", "acknowledgment"):
+            for value in ("not a timestamp", "2099-01-01T12:00:00", "2026-12-28", ""):
+                with self.subTest(place=place, value=value):
+                    receipt = json.loads(json.dumps(self.receipt))
+                    if place == "timestamp":
+                        receipt["timestamp"] = value
+                    else:
+                        receipt["acknowledgment"]["timestamp"] = value
+                    ok, errs = vh.validate_handoff(receipt)
+                    self.assertFalse(ok, (place, value, errs))
+                    self.assertTrue(any("timestamp" in e for e in errs), errs)
+
     def test_current_time_passes(self):
         self.receipt["timestamp"] = self.ahead(0)
         self.assertEqual(vh.validate_handoff(self.receipt), (True, []))
@@ -107,6 +121,31 @@ class TestCheckRecord(Base):
         self.assertTrue(data["errors"])
         self.assertEqual(data["files"][0]["computed"], hashlib.sha256(b"changed").hexdigest())
         self.assertFalse(data["files"][0]["match"])
+
+    def test_report_uses_the_hashes_from_validation_not_a_second_read(self):
+        # A second read can observe changed bytes after a successful validation.
+        # An evidence record must describe the original check, not another check.
+        path = self.root / "receipt.json"
+        path.write_text(json.dumps(self.receipt))
+        report = self.root / "check.json"
+        args = ["validate_handoff.py", str(path), "--allowed-root", str(self.root),
+                "--song-id", "CAT-101", "--version", "v02", "--report", str(report)]
+        with patch.object(sys, "argv", args), patch.object(
+                vh, "file_sha256", side_effect=[self.sha, self.sha, "f" * 64, "f" * 64]) as hashed:
+            with self.assertRaises(SystemExit) as result:
+                vh.main()
+        self.assertEqual(result.exception.code, 0)
+        self.assertEqual(hashed.call_count, 2)
+        data = json.loads(report.read_text(encoding="utf-8"))
+        self.assertEqual(data["result"], "PASS")
+        self.assertEqual([(f["computed"], f["match"]) for f in data["files"]], [(self.sha, True)] * 2)
+
+    def test_report_cannot_write_outside_assigned_root(self):
+        with tempfile.TemporaryDirectory() as other:
+            report = Path(other) / "unauthorized-check.json"
+            result = self.run_checker(report)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertFalse(report.exists())
 
     def test_existing_record_is_not_replaced(self):
         report = self.root / "check.json"
