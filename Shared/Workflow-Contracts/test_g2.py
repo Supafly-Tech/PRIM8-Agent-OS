@@ -19,7 +19,7 @@ class TestG2(unittest.TestCase):
         self.master = self.root / "test.wav"
         pipeline.make_wav(self.master)
         self.lyrics = self.root / "Lyrics.md"
-        self.lyrics.write_text("song_id: CAT-001\nsource_version: v01\n[00:00.00] Fixture\n")
+        self.lyrics.write_text(f"song_id: CAT-001\nsource_version: v01\nsource_sha256: {cm.sha256_file(self.master)}\n[00:00.00] Fixture\n")
         self.ledger = dict(next_cat_num=1, songs={}, filed_assets=[], seen_task_ids=[])
         intake = cm.intake_song(self.ledger, "INTAKE", "Signal", self.master, self.root / "catalog")
         self.folder = Path(intake["folder"])
@@ -168,20 +168,20 @@ class TestG2(unittest.TestCase):
             self.assertEqual(self.file()["status"], "IDEMPOTENT_SKIP")
             self.assertEqual(len(self.ledger["filed_assets"]), 1)
             receipt = self.receipt()
-            self.assertTrue(vh.validate_handoff(receipt)[0])
-            self.assertFalse(vh.validate_handoff(receipt, {"TASK-FILE"})[0])
+            self.assertTrue(vh.validate_handoff(receipt, allowed_root=self.root)[0])
+            self.assertFalse(vh.validate_handoff(receipt, {"TASK-FILE"}, allowed_root=self.root)[0])
             for change in (dict(receiver="COS", acknowledgment=dict(state="ACCEPTED", by="COS")),
                            dict(acknowledgment=dict(state="ACCEPTED", by="Simone")),
                            dict(approval=dict(self.approval, status="PENDING")),
                            dict(output_refs=receipt["output_refs"][:1]), dict(action="export_master"),
                            dict(destination="elsewhere")):
-                self.assertFalse(vh.validate_handoff(dict(receipt, **change))[0])
+                self.assertFalse(vh.validate_handoff(dict(receipt, **change), allowed_root=self.root)[0])
             for path in (self.filed, self.filed_lyrics):
                 original = path.read_bytes()
                 path.write_bytes(b"changed")
-                self.assertFalse(vh.validate_handoff(receipt)[0])
+                self.assertFalse(vh.validate_handoff(receipt, allowed_root=self.root)[0])
                 path.write_bytes(original)
-        self.assertFalse(vh.validate_handoff(receipt)[0])
+        self.assertFalse(vh.validate_handoff(receipt, allowed_root=self.root)[0])
 
 
     def test_redirected_export_destination(self):

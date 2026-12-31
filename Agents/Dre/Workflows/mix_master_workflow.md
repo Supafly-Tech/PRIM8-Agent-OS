@@ -3,7 +3,7 @@
 - **Inputs:** Authorized source WAV/stems, `song_id`, version.
 - **Tools:** `audio_qc.py`, `master_export_gate.py`, authorized DAW/mastering engine.
 - **Ordered Actions:**
-  1. Verify source SHA-256 and copy to working directory (preserve original untouched).
+  1. Check Simone's receipt as described under "Receiving a handoff" in `Shared/Workflow-Contracts/status_vocabulary.md`. Verify source SHA-256 and copy to working directory (preserve original untouched).
   2. Analyze audio/stems and perform mixing/mastering on versioned working copy.
   3. Run `audio_qc.py` — iterate until `-14` to `-9` LUFS and `<= -1.0` dBTP pass (or report exact shortfall).
   4. Present exact candidate WAV + QC evidence + `Lyrics.md` to Jacob for **Gate G2 listening approval**.

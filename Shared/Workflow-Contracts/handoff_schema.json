@@ -236,6 +236,13 @@
         }
       }
     },
+    "public_disclosures": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "minLength": 1
+      }
+    },
     "action": {
       "type": "string",
       "minLength": 1

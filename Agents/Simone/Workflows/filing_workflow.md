@@ -3,7 +3,7 @@
 - **Inputs:** Validated Dre handoff receipt, WAV path, `Lyrics.md` path.
 - **Tools:** `Agents/Simone/Tools/catalog_manager.py`, `Shared/Workflow-Contracts/validate_handoff.py`.
 - **Ordered Actions:**
-  1. Reject unapproved masters (Gate `G2` must be `APPROVED` by `Jacob` with matching SHA-256).
+  1. Check the receipt as described under "Receiving a handoff" in `Shared/Workflow-Contracts/status_vocabulary.md`. Reject unapproved masters (Gate `G2` must be `APPROVED` by `Jacob` with matching SHA-256).
   2. Reject duplicate `Lyrics.md` filings for the same version.
   3. Stage and hash both assets before filing either. Recheck G2 before each link and after readback. File the official WAV to `<song>/Audio/Masters/` and `Lyrics.md` to `<song>/Song Assets/`.
   4. Verify post-copy SHA-256 readback equals source SHA-256.

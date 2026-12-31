@@ -1,4 +1,5 @@
 """Offline probes using only generated signals and temporary directories."""
+import hashlib
 import json
 import shutil
 import subprocess
@@ -50,13 +51,13 @@ class SafetyTests(unittest.TestCase):
 
     def test_false_completion(self):
         receipt = json.loads(Path(pipeline.vh.__file__).with_name("handoff_receipt_template.json").read_text())
-        receipt.update(status="COMPLETE", receiver="Dre", output_refs=[
+        receipt.update(status="COMPLETE", receiver="Dre", source_refs=[], output_refs=[
             {"path": str(self.wav), "version": "v01", "sha256": cm.sha256_file(self.wav)}])
         for by, status in (("Shakir", "NOT_REQUIRED"), ("Dre", "PENDING"), ("Dre", "NOT_REQUIRED")):
             with self.subTest(by=by, status=status):
                 receipt.update(acknowledgment=dict(state="ACCEPTED", by=by),
                                approval=dict(required=False, status=status, gate="G2"))
-                self.assertFalse(pipeline.vh.validate_handoff(receipt)[0])
+                self.assertFalse(pipeline.vh.validate_handoff(receipt, allowed_root=self.root)[0])
 
     def test_json_cannot_export(self):
         approval = dict(status="APPROVED", approved_by="Jacob", approved_version="v01",
@@ -114,13 +115,17 @@ class SafetyTests(unittest.TestCase):
         receipt.update(action="internal_handoff", status="COMPLETE", receiver="Dre", sender="Simone",
                        deliverable="Internal report", approval=dict(required=False, status="NOT_REQUIRED"),
                        acknowledgment=dict(state="ACCEPTED", by="Dre"),
-                       output_refs=[dict(path="report", version="v1", sha256="a"*64)])
-        self.assertTrue(pipeline.vh.validate_handoff(receipt)[0])
+                       source_refs=[], output_refs=[dict(path=str(self.root / "report"), version="v1", sha256="a"*64)])
+        self.assertFalse(pipeline.vh.validate_handoff(receipt, allowed_root=self.root)[0])  # the listed report does not exist
+        report = self.root / "report"
+        report.write_text("synthetic report", encoding="utf-8")
+        receipt["output_refs"][0].update(path=str(report), sha256=hashlib.sha256(report.read_bytes()).hexdigest())
+        self.assertTrue(pipeline.vh.validate_handoff(receipt, allowed_root=self.root)[0])
         receipt["acknowledgment"]["by"] = "Shakir"
-        self.assertFalse(pipeline.vh.validate_handoff(receipt)[0])
+        self.assertFalse(pipeline.vh.validate_handoff(receipt, allowed_root=self.root)[0])
         receipt["acknowledgment"]["by"] = "Dre"
         receipt["approval"]["status"] = "PENDING"
-        self.assertFalse(pipeline.vh.validate_handoff(receipt)[0])
+        self.assertFalse(pipeline.vh.validate_handoff(receipt, allowed_root=self.root)[0])
 
     def test_exact_gate(self):
         gate = pipeline.vh.owner_gate
@@ -230,16 +235,31 @@ class SafetyTests(unittest.TestCase):
     def test_receipt_cli_rejects_local_approval(self):
         template = Path(pipeline.vh.__file__).with_name("handoff_receipt_template.json")
         receipt = json.loads(template.read_text())
-        for ref in receipt["source_refs"] + receipt["output_refs"]:
-            ref.update(sha256="a"*64)
-        receipt.update(status="COMPLETE", acknowledgment=dict(state="ACCEPTED", by="Simone"))
-        receipt["approval"].update(status="APPROVED", approved_by="Jacob", approved_song_id=receipt["song_id"],
-                                   approved_action="export_master", approved_asset_path=receipt["source_refs"][0]["path"],
-                                   approved_version="v01", approved_sha256="a"*64,
-                                   approved_destination=receipt["destination"], approved_scope="test")
-        local = self.root / "receipt.json"
-        local.write_text(json.dumps(receipt))
-        proc = subprocess.run([sys.executable, pipeline.vh.__file__, local], capture_output=True)
+        root = self.root.resolve()
+        candidate = self.wav.resolve()
+        exported = root / "official_v01.wav"
+        shutil.copyfile(candidate, exported)
+        sha = cm.sha256_file(candidate)
+        lyrics = root / "Lyrics.md"
+        lyrics.write_text(f"song_id: CAT-000\nsource_version: v01\nsource_sha256: {sha}\n", encoding="utf-8")
+        lyrics_sha = cm.sha256_file(lyrics)
+        lyric_ref = dict(path=str(lyrics), version="v01", sha256=lyrics_sha)
+
+        receipt.update(status="COMPLETE", acknowledgment=dict(state="ACCEPTED", by="Simone"),
+                       source_refs=[dict(path=str(candidate), version="v01", sha256=sha), lyric_ref],
+                       output_refs=[dict(path=str(exported), version="v01", sha256=sha), lyric_ref],
+                       destination=str(exported))
+        receipt["approval"].update(
+            status="APPROVED", approved_by="Jacob", approved_song_id=receipt["song_id"],
+            approved_asset_path=str(candidate), approved_version="v01", approved_sha256=sha,
+            approved_scope=pipeline.vh.owner_gate.G2_SCOPE, approved_operations=pipeline.vh.owner_gate.G2_OPERATIONS,
+            approved_export_destination=str(exported), approved_master_destination=str(root / "filed_v01.wav"),
+            approved_lyrics_path=str(lyrics), approved_lyrics_sha256=lyrics_sha,
+            approved_lyrics_destination=str(root / "filed" / "Lyrics.md"))
+        local = root / "receipt.json"
+        local.write_text(json.dumps(receipt), encoding="utf-8")
+        proc = subprocess.run([sys.executable, pipeline.vh.__file__, local, "--allowed-root", root],
+                              capture_output=True)
         self.assertEqual(proc.returncode, 1)
         self.assertIn(b"authenticated", proc.stdout)
 

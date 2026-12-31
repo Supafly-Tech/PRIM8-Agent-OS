@@ -130,7 +130,7 @@ class TestIntegrationAndPortability(unittest.TestCase):
                 "approval": approval,
                 "acknowledgment": {"state": "ACCEPTED", "by": "Simone", "reason": None, "timestamp": "2026-12-28T12:01:00-08:00"},
             }
-            ok, errs = vh.validate_handoff(receipt, seen_task_ids=set())
+            ok, errs = vh.validate_handoff(receipt, seen_task_ids=set(), allowed_root=d)
             self.assertTrue(ok, errs)
 
             filed = cm.file_approved_outputs(ledger, song_id, Path(exp["dest"]), lyrics, approval)
@@ -143,7 +143,7 @@ class TestIntegrationAndPortability(unittest.TestCase):
                                        dict(path=filed["lyrics_dest"], version="v01", sha256=filed["lyrics_sha256"])],
                           checks_performed=["master_readback", "lyrics_readback"],
                           acknowledgment=dict(state="ACCEPTED", by="Dre"))
-            ok, errs = vh.validate_handoff(filing, seen_task_ids={receipt["task_id"]})
+            ok, errs = vh.validate_handoff(filing, seen_task_ids={receipt["task_id"]}, allowed_root=d)
             self.assertTrue(ok, errs)
             self.assertEqual(approval, synthetic_decision.return_value)
 

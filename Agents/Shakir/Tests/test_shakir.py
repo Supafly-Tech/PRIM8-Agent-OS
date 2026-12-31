@@ -2,6 +2,7 @@
 """Independent unit & regression tests for Shakir."""
 import json
 import sys
+import time
 import unittest
 from pathlib import Path
 
@@ -201,6 +202,116 @@ class TestShakir(unittest.TestCase):
         for caption in ("Just dropped!", "just dropped my new single", "just dropped the video",
                         "bit.ly", "distrokid.co", "site.so/niko"):
             self.assertFalse(self._check(caption)[0], caption)
+
+    DATE_ERROR = "unverified release date or availability claim"
+
+    def test_unconfirmed_release_dates_and_availability_are_flagged(self):
+        for caption in (
+                "Out Friday", "OUT FRIDAY!", "#OutFriday", "out this Friday", "Out next week", "Out 1/15",
+                "Out January 15", "out on Jan 15th", "Out 2027-01-15", "Out 15 January", "Out in January", "Out in 3 days",
+                "Out at midnight", "Out soon", "Out tomorrow", "Out Q1", "O\u200but Friday", "out\nFriday",
+                "The song comes out Friday", "Dropping Friday", "Drops 1/15", "We drop Friday", "Friday we drop",
+                "Drop date: January 15", "Releasing January 15", "Release date: 01/15/2027", "Release day is Friday",
+                "Released today", "Coming Friday", "Coming soon", "Coming this summer", "Arrives Friday",
+                "New single Friday", "Friday: new song", "Tomorrow, the single drops", "Premieres Friday",
+                "Mark your calendars, January 15", "Available Friday", "Available for streaming",
+                "On all platforms Friday", "On Spotify now", "Now on Spotify", "Streaming everywhere",
+                "Stream it Friday", "Listen Friday", "Goes live Friday", "Pre-order today", "Pre-add on Apple Music",
+                "Hits streaming Friday", "See you Friday. Song out then", "It's finally out", "It\u2019s out!",
+                "3 days until release", "Countdown to Friday", "Midnight. Friday.", "January 15", "Coming to Spotify January 15", "Live Friday"):
+            with self.subTest(caption=caption):
+                ok, errs = self._check(caption)
+                self.assertFalse(ok)
+                self.assertTrue(any(self.DATE_ERROR in e for e in errs), errs)
+
+    def test_release_date_next_to_the_song_title_is_flagged(self):
+        for caption in ("Glass Harbor. Friday.", "Glass Harbor 1.15.27", "GLASS HARBOR this Friday",
+                        "#GlassHarborFriday", "This Friday. Glass Harbor.", "Two days left until Glass Harbor"):
+            with self.subTest(caption=caption):
+                ok, errs = self._check(caption, {"title": "Glass Harbor"})
+                self.assertFalse(ok)
+                self.assertIn(self.DATE_ERROR, errs[0])
+
+    def test_release_date_is_found_in_other_fields_and_split_lines(self):
+        for fields in ({"hook": "Out Friday"}, {"cta": "Drops January 15"}, {"hashtags": ["#hiphop", "#OutFriday"]},
+                       {"on_screen_text": ["Out", "Friday"]}, {"hook": "Coming", "caption": "January 15"}):
+            with self.subTest(fields=fields):
+                self.assertFalse(self._check(**fields)[0])
+
+    def test_drafts_without_a_release_claim_pass(self):
+        for caption in (
+                "Leaving a port town at dawn.", "Friday night in the studio", "I left on a Friday",
+                "Every Friday I drive past the dock", "I walked out Friday and never looked back",
+                "Moving out Friday", "We slipped out at midnight", "They kicked me out Friday", "We hung out Friday",
+                "Out on the dock at dawn", "Out in the sun", "Out of town by dawn", "Out here every night",
+                "Slip out quietly, or say goodbye first?", "Would you leave before anyone woke up?",
+                "Drop a comment", "Drop your city below", "Drops of rain on the dock", "Coming home for the summer",
+                "Winter is coming", "The lights come on in March", "May the harbor hold you", "It may rain",
+                "Release the rope", "I had to release it all", "Available light only", "Live from the studio",
+                "We live by the water", "1/2 of the story", "12s dock walk", "It's out of my hands",
+                "I can't get this song out of my head", "That feeling hits at midnight", "Tell me tonight", "Everyone\u2019s out tonight"):
+            with self.subTest(caption=caption):
+                ok, errs = self._check(caption)
+                self.assertTrue(ok, errs)
+        ok, errs = self._check("One box left.", target_slot="Friday 6pm, Jacob to decide",
+                               notes="No release date is verified.")
+        self.assertTrue(ok, errs)
+
+    def test_title_beside_an_everyday_line_passes_and_long_text_stays_fast(self):
+        ok, errs = self._check("Three days on the road", {"title": "Glass Harbor"})
+        self.assertTrue(ok, errs)
+        start = time.monotonic()
+        for text in ("out ", "on ", "new ", "in the ", "Friday ", "."):
+            campaign_validator.has_release_date_claim(text * (20000 // len(text)), "Glass Harbor")
+        self.assertLess(time.monotonic() - start, 10)
+
+    def test_confirmed_release_date_needs_simones_exact_song_and_wording(self):
+        posts = [dict(platform=p, caption="Out Friday", aspect_ratio="9:16")
+                 for p in campaign_validator.REQUIRED_PLATFORMS]
+        batch = dict(posts=posts, song_id="CAT-101", release_status_verified=True, streaming_link_verified=True)
+        confirmed = frozenset({("CAT-101", "Out Friday")})
+        ok, errs = campaign_validator.validate_batch(batch, verified_claims=confirmed)
+        self.assertTrue(ok, errs)
+        # Ticking the boxes inside the draft is not a confirmation.
+        self.assertFalse(campaign_validator.validate_batch(batch)[0])
+        self.assertFalse(campaign_validator.validate_batch({**batch, "song_id": "CAT-102"}, verified_claims=confirmed)[0])
+        self.assertFalse(campaign_validator.validate_batch({**batch, "release_status_verified": False},
+                                                           verified_claims=confirmed)[0])
+        posts[0]["caption"] = "Out Saturday"
+        self.assertFalse(campaign_validator.validate_batch(batch, verified_claims=confirmed)[0])
+
+    def test_previously_documented_release_claim_misses(self):
+        # Exact examples preserved in the Dec 30 follow-up plan.
+        for caption in ("Yours on Friday", "The wait ends Friday",
+                        "Set your alarm for midnight Friday",
+                        "Friday can't come soon enough. New music.", "Sale el viernes"):
+            with self.subTest(caption=caption):
+                ok, errs = self._check(caption, {"title": "Glass Harbor"})
+                self.assertFalse(ok, caption)
+                self.assertTrue(any(self.DATE_ERROR in e for e in errs), errs)
+
+    def test_mixed_case_title_claims_and_disclosures(self):
+        for caption in ("glass harbor. Friday.", "#glassharborfriday", "Glass harbor Friday"):
+            with self.subTest(caption=caption):
+                batch = {"title": "Glass Harbor"}
+                ok, errs = self._check(caption, batch)
+                decisions = campaign_validator.disclosure_decisions(
+                    {**batch, "posts": [{"platform": "TikTok", "caption": caption}]})
+                self.assertFalse(ok)
+                self.assertIn(self.DATE_ERROR, errs[0])
+                self.assertTrue(any("Jacob" in decision for decision in decisions), decisions)
+
+    def test_song_title_is_allowed_and_listed_for_jacob(self):
+        batch = {"title": "Glass Harbor"}
+        ok, errs = self._check("Nikó in the studio with Glass Harbor", batch)
+        self.assertTrue(ok, errs)
+        def decisions(caption, **extra):
+            return campaign_validator.disclosure_decisions(
+                {**batch, **extra, "posts": [{"platform": "TikTok", "caption": caption}]})
+        self.assertIn("Post 0 (TikTok)", decisions("Nikó, #GlassHarbor")[0])
+        self.assertIn("Jacob", decisions("Glass Harbor")[0])
+        self.assertEqual(decisions("Leaving a port town at dawn."), [])
+        self.assertIn("not checked", decisions("Glass Harbor", title="")[0])
 
     def test_campaign_batch_template_passes(self):
         template = Path(__file__).resolve().parents[1] / "Templates/campaign_batch_template.json"
